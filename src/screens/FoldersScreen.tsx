@@ -1,3 +1,4 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -22,6 +23,7 @@ export function FoldersScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [processingVoice, setProcessingVoice] = useState(false);
   const [selectedFolderForVoice, setSelectedFolderForVoice] = useState<Folder | null>(null);
   const [voiceModalVisible, setVoiceModalVisible] = useState<boolean>(false);
 
@@ -43,38 +45,42 @@ export function FoldersScreen() {
   }
 
   function handleOpenFolder(folder: Folder) {
-    navigation.navigate('Swipe', {
+    navigation.navigate('Album', {
       folderId: folder.id,
       folderName: folder.name,
-      initialPhotoIndex: 0,
     });
   }
 
   async function handleToggleBatchVoiceTag() {
-    if (!selectedFolderForVoice) return;
-
-    if (!isListening) {
-      try {
+    if (!selectedFolderForVoice || processingVoice) return;
+    setProcessingVoice(true);
+    try {
+      if (!isListening) {
         await startRecording();
         setIsListening(true);
-      } catch (error: any) {
-        Alert.alert('Microfone', error.message || 'Não foi possível iniciar a gravação.');
-      }
-    } else {
-      try {
+      } else {
         setIsListening(false);
         const recognizedTag = await stopRecordingAndTranscribe();
-        await addTagToFolder(selectedFolderForVoice.id, recognizedTag);
+        const count = await addTagToFolder(selectedFolderForVoice, recognizedTag);
+        if (!count) {
+          Alert.alert('Nenhuma foto encontrada', 'A pasta precisa ter fotos para aplicar a tag.');
+          return;
+        }
         setVoiceModalVisible(false);
-        await loadFolders(false);
         Alert.alert(
-          'Tag de Voz Reconhecida!',
-          `Etiqueta "${recognizedTag}" aplicada a todas as fotos da pasta "${selectedFolderForVoice.name}" e salva no disco!`
+          'Tag de voz salva',
+          `Etiqueta "${recognizedTag}" aplicada a ${count === 1 ? '1 foto' : `${count} fotos`} de "${selectedFolderForVoice.name}".`
         );
-      } catch (error: any) {
-        setIsListening(false);
-        Alert.alert('Reconhecimento de Voz', error.message || 'Erro ao processar áudio.');
+        await loadFolders(false);
       }
+    } catch (error) {
+      setIsListening(false);
+      Alert.alert(
+        isListening ? 'Reconhecimento de voz' : 'Microfone',
+        error instanceof Error ? error.message : 'Não foi possível processar a gravação.',
+      );
+    } finally {
+      setProcessingVoice(false);
     }
   }
 
@@ -107,7 +113,7 @@ export function FoldersScreen() {
 
       {errorMessage && !loading && (
         <View style={styles.centerContainer}>
-          <Text style={styles.errorIcon}>⚠️</Text>
+          <Ionicons name="alert-circle-outline" size={42} color="#C53030" style={styles.errorIcon} />
           <Text style={styles.errorTitle}>Ops! Algo deu errado.</Text>
           <Text style={styles.errorMessage}>{errorMessage}</Text>
           <Pressable
@@ -121,26 +127,22 @@ export function FoldersScreen() {
 
       {!loading && !errorMessage && (
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          <View style={styles.noticeCard}>
-            <Text style={styles.noticeText}>
-              💡 Álbuns nativos e pastas inteligentes integradas com gravação de voz real e persistência local.
-            </Text>
-          </View>
-
           <View style={styles.gridContainer}>
             {folders.map((folder) => (
               <View key={folder.id} style={styles.folderWrapper}>
                 <CardFolder
                   title={folder.name}
                   photoCount={folder.photoCount}
-                  icon={folder.icon}
+                  icon={folder.isNativeAlbum ? 'images-outline' : 'folder-outline'}
                   onPress={() => handleOpenFolder(folder)}
                 />
                 <Pressable
                   style={styles.micQuickAction}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Gravar tag para ${folder.name}`}
                   onPress={() => openVoiceModalForFolder(folder)}
                 >
-                  <Text style={styles.micQuickText}>🎙️</Text>
+                  <Ionicons name="mic-outline" size={18} color="#1E6091" />
                 </Pressable>
               </View>
             ))}
@@ -153,7 +155,7 @@ export function FoldersScreen() {
         transparent={true}
         animationType="fade"
         onRequestClose={() => {
-          if (!isListening) setVoiceModalVisible(false);
+          if (!isListening && !processingVoice) setVoiceModalVisible(false);
         }}
       >
         <View style={styles.modalOverlay}>
@@ -172,6 +174,7 @@ export function FoldersScreen() {
               <VoiceButton
                 title="Gravar Tag p/ a Pasta"
                 isListening={isListening}
+                disabled={processingVoice}
                 onPress={handleToggleBatchVoiceTag}
               />
             </View>
@@ -179,7 +182,7 @@ export function FoldersScreen() {
             <Pressable
               style={styles.modalCloseBtn}
               onPress={() => setVoiceModalVisible(false)}
-              disabled={isListening}
+              disabled={isListening || processingVoice}
             >
               <Text style={styles.modalCloseText}>Fechar</Text>
             </Pressable>
@@ -245,7 +248,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   errorIcon: {
-    fontSize: 48,
     marginBottom: 8,
   },
   errorTitle: {
@@ -277,19 +279,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
   },
-  noticeCard: {
-    backgroundColor: '#EBF8FF',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 16,
-    borderLeftWidth: 4,
-    borderLeftColor: '#3182CE',
-  },
-  noticeText: {
-    fontSize: 12,
-    color: '#2B6CB0',
-    lineHeight: 18,
-  },
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -313,9 +302,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#BEE3F8',
     elevation: 2,
-  },
-  micQuickText: {
-    fontSize: 14,
   },
   modalOverlay: {
     flex: 1,

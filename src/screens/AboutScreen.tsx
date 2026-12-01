@@ -1,12 +1,13 @@
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import appConfig from '../../app.json';
 
 export function AboutScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.headerCard}>
         <Text style={styles.appTitle}>Vox Gallery</Text>
-        <Text style={styles.versionBadge}>Versão 1.0.0 (Beta)</Text>
+        <Text style={styles.versionBadge}>Versão {appConfig.expo.version}</Text>
       </View>
 
       <View style={styles.infoCard}>

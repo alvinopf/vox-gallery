@@ -1,5 +1,6 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { Text, StyleSheet, Pressable } from 'react-native';
+import { Text, StyleSheet, Pressable, View } from 'react-native';
 
 interface TagBadgeProps {
   name: string;
@@ -10,23 +11,21 @@ interface TagBadgeProps {
 
 export function TagBadge({ name, selected = false, onPress, onRemove }: TagBadgeProps) {
   return (
-    <Pressable
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.badge,
         selected ? styles.badgeSelected : styles.badgeDefault,
-        pressed && styles.badgePressed,
       ]}
-      onPress={onPress}
     >
-      <Text style={[styles.text, selected ? styles.textSelected : styles.textDefault]}>
-        {name}
-      </Text>
+      <Pressable accessibilityRole={onPress ? 'button' : undefined} onPress={onPress} disabled={!onPress}>
+        <Text style={[styles.text, selected ? styles.textSelected : styles.textDefault]}>{name}</Text>
+      </Pressable>
       {onRemove && (
-        <Pressable onPress={onRemove} hitSlop={8} style={styles.removeBtn}>
-          <Text style={styles.removeText}>×</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Remover tag ${name}`} onPress={onRemove} hitSlop={8} style={styles.removeBtn}>
+          <Ionicons name="close" size={16} color={selected ? '#FFFFFF' : '#0F2942'} />
         </Pressable>
       )}
-    </Pressable>
+    </View>
   );
 }
 
@@ -39,22 +38,17 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   badgeDefault: {
-    backgroundColor: '#2B6CB0',
+    backgroundColor: '#E6EFF6',
   },
   badgeSelected: {
-    backgroundColor: '#3182CE',
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-  },
-  badgePressed: {
-    opacity: 0.8,
+    backgroundColor: '#1E6091',
   },
   text: {
     fontSize: 13,
     fontWeight: '500',
   },
   textDefault: {
-    color: '#FFFFFF',
+    color: '#0F2942',
   },
   textSelected: {
     color: '#FFFFFF',
@@ -62,11 +56,5 @@ const styles = StyleSheet.create({
   },
   removeBtn: {
     marginLeft: 6,
-  },
-  removeText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    lineHeight: 16,
-    fontWeight: 'bold',
   },
 });

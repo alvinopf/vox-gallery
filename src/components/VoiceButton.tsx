@@ -1,15 +1,18 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
 import { Text, StyleSheet, Pressable } from 'react-native';
 
 interface VoiceButtonProps {
   title?: string;
   isListening?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }
 
 export function VoiceButton({
   title = 'Falar Tag',
   isListening = false,
+  disabled = false,
   onPress,
 }: VoiceButtonProps) {
   return (
@@ -17,13 +20,14 @@ export function VoiceButton({
       style={({ pressed }) => [
         styles.button,
         isListening ? styles.buttonListening : styles.buttonDefault,
-        pressed && styles.buttonPressed,
+        (pressed || disabled) && styles.buttonPressed,
       ]}
+      accessibilityRole="button"
+      disabled={disabled}
       onPress={onPress}
     >
-      <Text style={styles.text}>
-        {isListening ? '🛑 Gravando... Toque p/ parar' : `🎙️ ${title}`}
-      </Text>
+      <Ionicons name={isListening ? 'stop-circle-outline' : 'mic-outline'} size={20} color="#FFFFFF" />
+      <Text style={styles.text}>{isListening ? 'Parar gravação' : title}</Text>
     </Pressable>
   );
 }
@@ -31,13 +35,16 @@ export function VoiceButton({
 const styles = StyleSheet.create({
   button: {
     width: '100%',
-    paddingVertical: 14,
-    borderRadius: 30,
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    flexDirection: 'row',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
   buttonDefault: {
-    backgroundColor: '#3182CE',
+    backgroundColor: '#1E6091',
   },
   buttonListening: {
     backgroundColor: '#E53E3E',
@@ -47,7 +54,7 @@ const styles = StyleSheet.create({
   },
   text: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: 'bold',
   },
 });

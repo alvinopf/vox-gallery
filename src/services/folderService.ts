@@ -1,11 +1,6 @@
 import * as MediaLibrary from 'expo-media-library/legacy';
 import { api } from './api';
-import {
-  getFolderTagsMap,
-  getPhotoTagsMap,
-  storeFolderTags,
-  storePhotoTags,
-} from './storageService';
+import { getTagData, updateTagData } from './storageService';
 
 export interface Photo {
   id: string;
@@ -20,18 +15,15 @@ export interface Folder {
   id: string;
   name: string;
   photoCount: number;
-  icon: string;
   tags: string[];
-  photos: Photo[];
   isNativeAlbum?: boolean;
 }
 
-const sampleFolders: Folder[] = [
+const sampleFolders: (Folder & { photos: Photo[] })[] = [
   {
     id: 'campos-2025',
     name: 'Viagem Campos do Jordão',
     photoCount: 4,
-    icon: '🏔️',
     tags: ['Campos do Jordão', 'Viagem', 'Frio'],
     photos: [
       {
@@ -72,7 +64,6 @@ const sampleFolders: Folder[] = [
     id: 'aniver-dany',
     name: 'Aniversário Dany',
     photoCount: 3,
-    icon: '🎂',
     tags: ['Aniversário Dany', 'Família', 'Festa'],
     photos: [
       {
@@ -103,19 +94,51 @@ const sampleFolders: Folder[] = [
   },
 ];
 
-let cachedDeviceFolders: Folder[] = [];
+const recentFolderId = 'device-main-camera';
+const dateFormatter = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export async function requestGalleryPermission(): Promise<boolean> {
   try {
-    const current = await MediaLibrary.getPermissionsAsync();
-    if (current.granted || current.status === 'granted') {
-      return true;
-    }
-    const requested = await MediaLibrary.requestPermissionsAsync();
-    return requested.granted || requested.status === 'granted';
+    const current = await MediaLibrary.getPermissionsAsync(false, ['photo']);
+    if (current.granted) return true;
+    const requested = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
+    return requested.granted;
   } catch {
     return false;
   }
+}
+
+async function loadNativePhotos(location: string, album?: string): Promise<Photo[]> {
+  const photos: Photo[] = [];
+  let after: string | undefined;
+
+  for (;;) {
+    const page = await MediaLibrary.getAssetsAsync({
+      album,
+      after,
+      mediaType: 'photo',
+      first: 100,
+      sortBy: [['creationTime', false]],
+    });
+
+    for (const asset of page.assets) {
+      photos.push({
+        id: asset.id,
+        title: asset.filename || `Foto #${photos.length + 1}`,
+        uri: asset.uri,
+        tags: [],
+        date: dateFormatter.format(asset.creationTime || Date.now()),
+        location,
+      });
+    }
+
+    if (!page.hasNextPage || !page.endCursor || page.endCursor === after) return photos;
+    after = page.endCursor;
+  }
+}
+
+function withStoredTags(photos: Photo[], stored: Record<string, string[]>): Photo[] {
+  return photos.map((photo) => ({ ...photo, tags: stored[photo.id] ?? photo.tags }));
 }
 
 export async function getFolders(simulateError = false): Promise<Folder[]> {
@@ -124,153 +147,134 @@ export async function getFolders(simulateError = false): Promise<Folder[]> {
     throw new Error('Falha ao conectar com o serviço de mídia.');
   }
 
-  try {
-    await api.get('/posts/1');
-  } catch (err) {}
-
-  const [folderTagsMap, photoTagsMap] = await Promise.all([
-    getFolderTagsMap(),
-    getPhotoTagsMap(),
-  ]);
-
-  const hasPermission = await requestGalleryPermission();
+  await api.get('/posts/1').catch(() => undefined);
+  const { folders } = await getTagData();
   const realFolders: Folder[] = [];
 
-  if (hasPermission) {
+  if (await requestGalleryPermission()) {
     try {
-      const allRecent = await MediaLibrary.getAssetsAsync({
-        mediaType: 'photo',
-        first: 50,
-        sortBy: [['creationTime', false]],
-      });
-
-      if (allRecent.assets && allRecent.assets.length > 0) {
-        const recentPhotos: Photo[] = allRecent.assets.map((asset, index) => {
-          const savedPhotoTags = photoTagsMap[asset.id] || [];
-          const dateObj = new Date(asset.creationTime || Date.now());
-          const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
-
-          return {
-            id: asset.id,
-            title: asset.filename || `Foto #${index + 1}`,
-            uri: asset.uri,
-            tags: savedPhotoTags,
-            date: formattedDate,
-            location: 'Câmera / Galeria',
-          };
-        });
-
-        const savedMainFolderTags = folderTagsMap['device-main-camera'] || [];
-
+      const recent = await MediaLibrary.getAssetsAsync({ mediaType: 'photo', first: 1 });
+      if (recent.totalCount > 0) {
         realFolders.push({
-          id: 'device-main-camera',
+          id: recentFolderId,
           name: 'Galeria do Aparelho (Recentes)',
-          photoCount: allRecent.totalCount || recentPhotos.length,
-          icon: '📸',
-          tags: savedMainFolderTags,
-          photos: recentPhotos,
+          photoCount: recent.totalCount,
+          tags: folders[recentFolderId] ?? [],
           isNativeAlbum: true,
         });
       }
 
       const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: true });
-      for (const album of albums.slice(0, 10)) {
-        try {
-          const assets = await MediaLibrary.getAssetsAsync({
-            album: album.id,
-            mediaType: 'photo',
-            first: 25,
-            sortBy: [['creationTime', false]],
+      for (const album of albums) {
+        if (album.assetCount > 0) {
+          realFolders.push({
+            id: album.id,
+            name: album.title,
+            photoCount: album.assetCount,
+            tags: folders[album.id] ?? [],
+            isNativeAlbum: true,
           });
-
-          if (assets.assets && assets.assets.length > 0) {
-            const photos: Photo[] = assets.assets.map((asset, index) => {
-              const savedPhotoTags = photoTagsMap[asset.id] || [];
-              const dateObj = new Date(asset.creationTime || Date.now());
-              const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()}`;
-
-              return {
-                id: asset.id,
-                title: asset.filename || `Foto #${index + 1}`,
-                uri: asset.uri,
-                tags: savedPhotoTags,
-                date: formattedDate,
-                location: album.title,
-              };
-            });
-
-            const savedFolderTags = folderTagsMap[album.id] || [];
-
-            realFolders.push({
-              id: album.id,
-              name: album.title,
-              photoCount: album.assetCount || photos.length,
-              icon: '📱',
-              tags: savedFolderTags,
-              photos,
-              isNativeAlbum: true,
-            });
-          }
-        } catch {}
+        }
       }
     } catch {}
   }
 
-  const baseList = realFolders.length > 0 ? [...realFolders, ...sampleFolders] : sampleFolders;
+  return [
+    ...realFolders,
+    ...sampleFolders.map(({ id, name, photoCount, tags }) => ({
+      id,
+      name,
+      photoCount,
+      tags: folders[id] ?? tags,
+    })),
+  ];
+}
 
-  const merged = baseList.map((folder) => {
-    const savedFolderTags = folderTagsMap[folder.id];
-    const updatedTags = savedFolderTags
-      ? Array.from(new Set([...folder.tags, ...savedFolderTags]))
-      : folder.tags;
+export async function getFolderPhotos(folderId: string, folderName: string): Promise<Photo[]> {
+  const { photos: stored } = await getTagData();
+  const sample = sampleFolders.find((folder) => folder.id === folderId);
+  if (sample) return withStoredTags(sample.photos, stored);
+  if (!(await requestGalleryPermission())) return [];
 
-    const updatedPhotos = folder.photos.map((photo) => {
-      const savedPhotoTags = photoTagsMap[photo.id];
-      const mergedTags = savedPhotoTags
-        ? Array.from(new Set([...photo.tags, ...savedPhotoTags]))
-        : photo.tags;
-      return {
-        ...photo,
-        tags: mergedTags,
-      };
-    });
+  const isRecent = folderId === recentFolderId;
+  const photos = await loadNativePhotos(isRecent ? 'Câmera / Galeria' : folderName, isRecent ? undefined : folderId);
+  return withStoredTags(photos, stored);
+}
 
-    return {
-      ...folder,
-      tags: updatedTags,
-      photos: updatedPhotos,
-    };
+export async function getAllPhotos(): Promise<Photo[]> {
+  const { photos: stored } = await getTagData();
+  const nativePhotos = (await requestGalleryPermission()) ? await loadNativePhotos('Câmera / Galeria') : [];
+  const allPhotos = [...nativePhotos, ...sampleFolders.flatMap((folder) => folder.photos)];
+  return withStoredTags([...new Map(allPhotos.map((photo) => [photo.id, photo])).values()], stored);
+}
+
+export function filterPhotosByTags(photos: Photo[], tags: string[]): Photo[] {
+  return tags.length ? photos.filter((photo) => tags.some((tag) => photo.tags.includes(tag))) : photos;
+}
+
+export async function getCatalogTags(): Promise<string[]> {
+  return (await getTagData()).catalog;
+}
+
+export async function createCatalogTag(name: string): Promise<string[]> {
+  const { catalog } = await updateTagData((data) => {
+    if (data.catalog.includes(name)) throw new Error('Já existe uma tag com esse nome.');
+    data.catalog.push(name);
   });
-
-  cachedDeviceFolders = merged;
-  return merged;
+  return catalog;
 }
 
-export async function getFolderById(id: string): Promise<Folder | undefined> {
-  if (cachedDeviceFolders.length > 0) {
-    const found = cachedDeviceFolders.find((f) => f.id === id);
-    if (found) return found;
-  }
-  const folders = await getFolders();
-  return folders.find((f) => f.id === id);
+export async function deleteCatalogTag(name: string): Promise<string[]> {
+  const { catalog } = await updateTagData((data) => {
+    data.catalog = data.catalog.filter((tag) => tag !== name);
+  });
+  return catalog;
 }
 
-export async function addTagToFolder(folderId: string, newTag: string): Promise<boolean> {
-  const folders = await getFolders();
-  const folder = folders.find((f) => f.id === folderId);
-  if (!folder) return false;
+export async function renameCatalogTag(current: string, name: string): Promise<string[]> {
+  if (current === name) return getCatalogTags();
+  const { catalog } = await updateTagData((data) => {
+    if (!data.catalog.includes(current)) throw new Error('Esta tag não está mais no catálogo.');
+    if (data.catalog.includes(name)) throw new Error('Já existe uma tag com esse nome.');
+    data.catalog = data.catalog.map((tag) => tag === current ? name : tag);
 
-  const currentFolderTags = Array.from(new Set([...folder.tags, newTag]));
-  await storeFolderTags(folderId, currentFolderTags);
+    const rename = (tags: string[]) => [...new Set(tags.map((tag) => tag === current ? name : tag))];
+    for (const folder of sampleFolders) {
+      data.folders[folder.id] ??= folder.tags;
+      for (const photo of folder.photos) data.photos[photo.id] ??= photo.tags;
+    }
 
-  for (const photo of folder.photos) {
-    const updatedPhotoTags = Array.from(new Set([...photo.tags, newTag]));
-    await storePhotoTags(photo.id, updatedPhotoTags);
-  }
-
-  return true;
+    for (const id of Object.keys(data.photos)) data.photos[id] = rename(data.photos[id]);
+    for (const id of Object.keys(data.folders)) data.folders[id] = rename(data.folders[id]);
+  });
+  return catalog;
 }
 
-export async function savePhotoTagsDirectly(photoId: string, tags: string[]): Promise<void> {
-  await storePhotoTags(photoId, tags);
+export async function changePhotoTags(
+  photos: Photo[],
+  additions: string[],
+  removals: string[] = [],
+): Promise<Record<string, string[]>> {
+  const { photos: updated } = await updateTagData((data) => {
+    for (const photo of photos) {
+      const previous = data.photos[photo.id] ?? photo.tags;
+      data.photos[photo.id] = [...new Set([...previous.filter((tag) => !removals.includes(tag)), ...additions])];
+    }
+    data.catalog = [...new Set([...data.catalog, ...additions])];
+  });
+  return updated;
+}
+
+export async function addTagToFolder(folder: Folder, tag: string): Promise<number> {
+  const photos = await getFolderPhotos(folder.id, folder.name);
+  if (photos.length === 0) return 0;
+
+  await updateTagData((data) => {
+    data.folders[folder.id] = [...new Set([...(data.folders[folder.id] ?? folder.tags), tag])];
+    for (const photo of photos) {
+      data.photos[photo.id] = [...new Set([...(data.photos[photo.id] ?? photo.tags), tag])];
+    }
+    data.catalog = [...new Set([...data.catalog, tag])];
+  });
+  return photos.length;
 }

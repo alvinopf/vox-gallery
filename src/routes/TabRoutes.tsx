@@ -1,5 +1,5 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { Text } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { TabParamList } from '../types/navigation';
 import { FoldersScreen } from '../screens/FoldersScreen';
@@ -8,6 +8,12 @@ import { FilterScreen } from '../screens/FilterScreen';
 import { AboutScreen } from '../screens/AboutScreen';
 
 const Tab = createBottomTabNavigator<TabParamList>();
+const tabIcons = {
+  Pastas: 'images-outline',
+  Tags: 'pricetag-outline',
+  Buscar: 'search-outline',
+  Sobre: 'information-circle-outline',
+} as const;
 
 export function TabRoutes() {
   return (
@@ -25,19 +31,8 @@ export function TabRoutes() {
         tabBarStyle: {
           backgroundColor: '#FFFFFF',
           borderTopColor: '#E2E8F0',
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
         },
-        tabBarIcon: ({ color, focused }) => {
-          let icon = '📁';
-          if (route.name === 'Pastas') icon = '📁';
-          if (route.name === 'Tags') icon = '🏷️';
-          if (route.name === 'Buscar') icon = '🔍';
-          if (route.name === 'Sobre') icon = 'ℹ️';
-
-          return <Text style={{ fontSize: focused ? 20 : 18 }}>{icon}</Text>;
-        },
+        tabBarIcon: ({ color, size }) => <Ionicons name={tabIcons[route.name]} size={size} color={color} />,
       })}
     >
       <Tab.Screen

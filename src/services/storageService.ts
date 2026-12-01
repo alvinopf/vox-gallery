@@ -6,55 +6,56 @@ const KEYS = {
   FOLDER_TAGS: '@vox_gallery_folder_tags',
 };
 
-export async function getStoredTags(defaultTags: string[]): Promise<string[]> {
-  try {
-    const json = await AsyncStorage.getItem(KEYS.CUSTOM_TAGS);
-    if (!json) {
-      await AsyncStorage.setItem(KEYS.CUSTOM_TAGS, JSON.stringify(defaultTags));
-      return defaultTags;
-    }
-    return JSON.parse(json);
-  } catch {
-    return defaultTags;
-  }
+const defaultTags = [
+  'Aniversário Dany',
+  'Campos do Jordão',
+  'Família',
+  'Viagem',
+  'Natureza',
+  'Praia',
+  'Amigos',
+  'Trabalho',
+];
+
+type TagMap = Record<string, string[]>;
+
+type TagData = {
+  catalog: string[];
+  photos: TagMap;
+  folders: TagMap;
+};
+
+let pendingWrite: Promise<unknown> = Promise.resolve();
+
+async function readTagData(): Promise<TagData> {
+  const [[, catalog], [, photos], [, folders]] = await AsyncStorage.multiGet([
+    KEYS.CUSTOM_TAGS,
+    KEYS.PHOTO_TAGS,
+    KEYS.FOLDER_TAGS,
+  ]);
+  return {
+    catalog: catalog === null ? [...defaultTags] : JSON.parse(catalog),
+    photos: photos === null ? {} : JSON.parse(photos),
+    folders: folders === null ? {} : JSON.parse(folders),
+  };
 }
 
-export async function storeTags(tags: string[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(KEYS.CUSTOM_TAGS, JSON.stringify(tags));
-  } catch {}
+export async function getTagData(): Promise<TagData> {
+  await pendingWrite.catch(() => undefined);
+  return readTagData();
 }
 
-export async function getPhotoTagsMap(): Promise<Record<string, string[]>> {
-  try {
-    const json = await AsyncStorage.getItem(KEYS.PHOTO_TAGS);
-    return json ? JSON.parse(json) : {};
-  } catch {
-    return {};
-  }
-}
-
-export async function storePhotoTags(photoId: string, tags: string[]): Promise<void> {
-  try {
-    const currentMap = await getPhotoTagsMap();
-    currentMap[photoId] = tags;
-    await AsyncStorage.setItem(KEYS.PHOTO_TAGS, JSON.stringify(currentMap));
-  } catch {}
-}
-
-export async function getFolderTagsMap(): Promise<Record<string, string[]>> {
-  try {
-    const json = await AsyncStorage.getItem(KEYS.FOLDER_TAGS);
-    return json ? JSON.parse(json) : {};
-  } catch {
-    return {};
-  }
-}
-
-export async function storeFolderTags(folderId: string, tags: string[]): Promise<void> {
-  try {
-    const currentMap = await getFolderTagsMap();
-    currentMap[folderId] = tags;
-    await AsyncStorage.setItem(KEYS.FOLDER_TAGS, JSON.stringify(currentMap));
-  } catch {}
+export function updateTagData(change: (data: TagData) => void): Promise<TagData> {
+  const updated = pendingWrite.catch(() => undefined).then(async () => {
+    const data = await readTagData();
+    change(data);
+    await AsyncStorage.multiSet([
+      [KEYS.CUSTOM_TAGS, JSON.stringify(data.catalog)],
+      [KEYS.PHOTO_TAGS, JSON.stringify(data.photos)],
+      [KEYS.FOLDER_TAGS, JSON.stringify(data.folders)],
+    ]);
+    return data;
+  });
+  pendingWrite = updated;
+  return updated;
 }
