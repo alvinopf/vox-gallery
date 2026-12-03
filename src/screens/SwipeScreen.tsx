@@ -1,239 +1,239 @@
-import React, { useState, useEffect } from 'react';
+import { Ionicons } from '@react-native-vector-icons/ionicons';
+import { useNavigation, usePreventRemove, useRoute } from '@react-navigation/native';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
+  ActivityIndicator,
+  Alert,
+  FlatList,
   Image,
   Pressable,
   ScrollView,
-  TextInput,
-  Modal,
-  Alert,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
 } from 'react-native';
-import { useRoute, useNavigation } from '@react-navigation/native';
-import { SwipeScreenRouteProp } from '../types/navigation';
-import { getFolderById, Photo, savePhotoTagsDirectly } from '../services/folderService';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { PhotoTagEditor } from '../components/PhotoTagEditor';
 import { TagBadge } from '../components/TagBadge';
 import { VoiceButton } from '../components/VoiceButton';
-import { startRecording, stopRecordingAndTranscribe } from '../services/voiceService';
+import { VoiceTagReviewModal } from '../components/VoiceTagReview';
+import { useVoiceTag } from '../hooks/useVoiceTag';
+import { changePhotoTags, filterPhotosByTags, getAllPhotos, getFolderPhotos } from '../services/folderService';
+import type { Photo } from '../services/folderService';
+import { colors } from '../theme';
+import type { SwipeScreenRouteProp } from '../types/navigation';
 
 export function SwipeScreen() {
-  const route = useRoute<SwipeScreenRouteProp>();
+  const { params } = useRoute<SwipeScreenRouteProp>();
+  const { folderId, folderName, filterTags, initialPhotoId, withoutTags } = params;
   const navigation = useNavigation();
-  const folderId = route.params?.folderId ?? 'campos-2025';
-  const folderName = route.params?.folderName ?? 'Pasta Selecionada';
-
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [currentIndex, setCurrentIndex] = useState<number>(0);
-  const [isListening, setIsListening] = useState<boolean>(false);
-  const [modalVisible, setModalVisible] = useState<boolean>(false);
-  const [manualTagText, setManualTagText] = useState<string>('');
+  const { width } = useWindowDimensions();
+  const gallery = useRef<FlatList<Photo>>(null);
+  const initialIndex = useRef(0);
+  const [photos, setPhotos] = useState<Photo[] | null>(null);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const voicePhoto = useRef<Photo | null>(null);
+  const voice = useVoiceTag();
 
   useEffect(() => {
-    async function fetchPhotos() {
-      const folder = await getFolderById(folderId);
-      if (folder && folder.photos.length > 0) {
-        setPhotos(folder.photos);
-      }
-    }
-    fetchPhotos();
-  }, [folderId]);
+    let active = true;
+    setLoadError(false);
 
-  const currentPhoto = photos[currentIndex];
+    const request = folderId === undefined
+      ? getAllPhotos().then((items) => filterPhotosByTags(items, filterTags ?? [], withoutTags))
+      : getFolderPhotos(folderId, folderName);
+    request.then((items) => {
+      if (!active) return;
+      initialIndex.current = Math.max(0, items.findIndex((photo) => photo.id === initialPhotoId));
+      setCurrentIndex(initialIndex.current);
+      setPhotos(items);
+    }).catch(() => {
+      if (active) setLoadError(true);
+    });
+    return () => { active = false; };
+  }, [folderId, folderName, filterTags, initialPhotoId, retry, withoutTags]);
 
-  function handleNext() {
-    if (currentIndex < photos.length - 1) {
-      setCurrentIndex(currentIndex + 1);
-    }
+  const currentPhoto = photos?.[currentIndex];
+  const voiceInProgress = voice.listening || voice.busy || voice.transcript !== null;
+
+  usePreventRemove(voiceInProgress, () => {
+    Alert.alert('Gravação de tag', 'Finalize a gravação antes de sair da foto.');
+  });
+
+  function goToPhoto(index: number) {
+    if (!photos || index < 0 || index >= photos.length || voiceInProgress) return;
+    gallery.current?.scrollToIndex({ index, animated: true });
   }
 
-  function handlePrev() {
-    if (currentIndex > 0) {
-      setCurrentIndex(currentIndex - 1);
-    }
+  function handleSwipe(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (!photos?.length) return;
+    const index = Math.round(event.nativeEvent.contentOffset.x / width);
+    setCurrentIndex(Math.max(0, Math.min(index, photos.length - 1)));
   }
 
-  async function handleToggleVoiceTag() {
-    if (!isListening) {
-      try {
-        await startRecording();
-        setIsListening(true);
-      } catch (error: any) {
-        Alert.alert('Microfone', error.message || 'Não foi possível iniciar a gravação.');
-      }
-    } else {
-      try {
-        setIsListening(false);
-        const recognizedTag = await stopRecordingAndTranscribe();
-        if (currentPhoto && !currentPhoto.tags.includes(recognizedTag)) {
-          const updated = [...currentPhoto.tags, recognizedTag];
-          currentPhoto.tags = updated;
-          setPhotos([...photos]);
-          await savePhotoTagsDirectly(currentPhoto.id, updated);
-        }
-        Alert.alert('Tag de Voz Reconhecida!', `Etiqueta "${recognizedTag}" salva com sucesso!`);
-      } catch (error: any) {
-        Alert.alert('Reconhecimento de Voz', error.message || 'Erro ao processar áudio.');
-      }
-    }
+  function refreshTags(updated: Record<string, string[]>) {
+    setPhotos((current) => current?.map((photo) => ({ ...photo, tags: updated[photo.id] ?? photo.tags })) ?? null);
   }
 
-  async function handleAddManualTag() {
-    const trimmed = manualTagText.trim();
-    if (trimmed && currentPhoto && !currentPhoto.tags.includes(trimmed)) {
-      const updated = [...currentPhoto.tags, trimmed];
-      currentPhoto.tags = updated;
-      setPhotos([...photos]);
-      await savePhotoTagsDirectly(currentPhoto.id, updated);
-      setManualTagText('');
-      setModalVisible(false);
-    }
+  function toggleVoice() {
+    if (!currentPhoto || voice.busy || voice.transcript !== null) return;
+    if (!voice.listening) voicePhoto.current = currentPhoto;
+    void voice.toggle();
   }
 
-  async function handleRemoveTag(tagToRemove: string) {
-    if (currentPhoto) {
-      const updated = currentPhoto.tags.filter((t) => t !== tagToRemove);
-      currentPhoto.tags = updated;
-      setPhotos([...photos]);
-      await savePhotoTagsDirectly(currentPhoto.id, updated);
-    }
-  }
+  const voiceTarget = voicePhoto.current;
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView edges={['top', 'bottom']} style={styles.container}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.backButton}>
-          <Text style={styles.backText}>‹ Voltar</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Voltar" onPress={() => navigation.goBack()} style={styles.iconButton}>
+          <Ionicons name="chevron-back" size={25} color="#FFFFFF" />
         </Pressable>
         <Text style={styles.topTitle} numberOfLines={1}>{folderName}</Text>
-        <Text style={styles.counterText}>
-          {photos.length > 0 ? `${currentIndex + 1}/${photos.length}` : '0/0'}
-        </Text>
+        <Text style={styles.counterText}>{photos?.length ? `${currentIndex + 1}/${photos.length}` : ''}</Text>
       </View>
 
-      {currentPhoto ? (
-        <View style={styles.content}>
-          <View style={styles.imageCard}>
-            <Image source={{ uri: currentPhoto.uri }} style={styles.photo} />
-            <View style={styles.photoInfoOverlay}>
-              <Text style={styles.photoTitle}>{currentPhoto.title}</Text>
-              <Text style={styles.photoMeta}>
-                📅 {currentPhoto.date} {currentPhoto.location ? `• 📍 ${currentPhoto.location}` : ''}
-              </Text>
+      {loadError ? (
+        <View style={styles.emptyContainer}>
+          <Text style={styles.emptyText}>Não foi possível carregar as fotos.</Text>
+          <Pressable accessibilityRole="button" onPress={() => setRetry((value) => value + 1)} style={styles.manualBtn}>
+            <Text style={styles.manualBtnText}>Tentar novamente</Text>
+          </Pressable>
+        </View>
+      ) : photos === null ? (
+        <ActivityIndicator style={styles.emptyContainer} size="large" color="#FFFFFF" />
+      ) : currentPhoto ? (
+        <>
+          <View style={styles.viewer}>
+            <FlatList
+              ref={gallery}
+              style={styles.viewer}
+              data={photos}
+              horizontal
+              pagingEnabled
+              scrollEnabled={!voiceInProgress}
+              scrollEventThrottle={32}
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(photo) => photo.id}
+              initialScrollIndex={initialIndex.current}
+              initialNumToRender={3}
+              maxToRenderPerBatch={3}
+              windowSize={5}
+              getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+              onScroll={handleSwipe}
+              renderItem={({ item }) => (
+                <View style={[styles.imageCard, { width }]}>
+                  <Image source={{ uri: item.uri }} style={styles.photo} accessibilityLabel={item.title} />
+                </View>
+              )}
+            />
+          </View>
+          <View style={styles.details}>
+            <View style={styles.navRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Foto anterior"
+                style={[styles.iconButton, (currentIndex === 0 || voiceInProgress) && styles.disabled]}
+                disabled={currentIndex === 0 || voiceInProgress}
+                onPress={() => goToPhoto(currentIndex - 1)}
+              >
+                <Ionicons name="chevron-back" size={23} color="#FFFFFF" />
+              </Pressable>
+              <View style={styles.photoInfo}>
+                <Text numberOfLines={1} style={styles.photoTitle}>{currentPhoto.title}</Text>
+                <Text numberOfLines={1} style={styles.photoMeta}>
+                  {currentPhoto.date}{currentPhoto.location ? ` · ${currentPhoto.location}` : ''}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Próxima foto"
+                style={[styles.iconButton, (currentIndex === photos.length - 1 || voiceInProgress) && styles.disabled]}
+                disabled={currentIndex === photos.length - 1 || voiceInProgress}
+                onPress={() => goToPhoto(currentIndex + 1)}
+              >
+                <Ionicons name="chevron-forward" size={23} color="#FFFFFF" />
+              </Pressable>
+            </View>
+            {currentPhoto.tags.length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tagsScroll}>
+                {currentPhoto.tags.map((tag) => <TagBadge key={tag} name={tag} />)}
+              </ScrollView>
+            )}
+            <View style={styles.actionsBox}>
+              <Pressable
+                accessibilityRole="button"
+                style={[styles.manualBtn, voiceInProgress && styles.disabled]}
+                onPress={() => setEditing(true)}
+                disabled={voiceInProgress}
+              >
+                <Ionicons name="create-outline" size={19} color="#FFFFFF" />
+                <Text style={styles.manualBtnText}>Editar tags</Text>
+              </Pressable>
+              <View style={styles.voiceAction}>
+                <VoiceButton
+                  title="Gravar tag"
+                  isListening={voice.listening}
+                  busy={voice.busy}
+                  onPress={toggleVoice}
+                />
+              </View>
             </View>
           </View>
-
-          <View style={styles.navRow}>
-            <Pressable
-              style={[styles.navBtn, currentIndex === 0 && styles.navBtnDisabled]}
-              onPress={handlePrev}
-              disabled={currentIndex === 0}
-            >
-              <Text style={styles.navBtnText}>‹ Anterior</Text>
-            </Pressable>
-            <Text style={styles.swipeHint}>Navegue pelas setas</Text>
-            <Pressable
-              style={[styles.navBtn, currentIndex === photos.length - 1 && styles.navBtnDisabled]}
-              onPress={handleNext}
-              disabled={currentIndex === photos.length - 1}
-            >
-              <Text style={styles.navBtnText}>Próxima ›</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.tagsContainer}>
-            <Text style={styles.tagsHeader}>Tags desta foto (Gravadas no disco):</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tagsScroll}>
-              {currentPhoto.tags.map((tag) => (
-                <TagBadge
-                  key={tag}
-                  name={tag}
-                  onRemove={() => handleRemoveTag(tag)}
-                />
-              ))}
-            </ScrollView>
-          </View>
-
-          <View style={styles.actionsBox}>
-            <VoiceButton
-              title="Gravar Tag por Voz"
-              isListening={isListening}
-              onPress={handleToggleVoiceTag}
-            />
-            <Pressable style={styles.manualBtn} onPress={() => setModalVisible(true)}>
-              <Text style={styles.manualBtnText}>✏️ Ou digite a tag manualmente...</Text>
-            </Pressable>
-          </View>
-        </View>
+        </>
       ) : (
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Nenhuma foto encontrada nesta pasta.</Text>
+          <Text style={styles.emptyText}>Nenhuma foto encontrada.</Text>
         </View>
       )}
 
-      <Modal
-        visible={modalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Adicionar Tag à Foto</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Ex: Giselle, Formatura, Praia..."
-              value={manualTagText}
-              onChangeText={setManualTagText}
-              autoFocus
-            />
-            <View style={styles.modalActions}>
-              <Pressable
-                style={[styles.modalActionBtn, styles.cancelBtn]}
-                onPress={() => {
-                  setManualTagText('');
-                  setModalVisible(false);
-                }}
-              >
-                <Text style={styles.cancelText}>Cancelar</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.modalActionBtn, styles.saveBtn]}
-                onPress={handleAddManualTag}
-              >
-                <Text style={styles.saveText}>Salvar</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-    </View>
+      {editing && currentPhoto && (
+        <PhotoTagEditor
+          photos={[currentPhoto]}
+          onClose={() => setEditing(false)}
+          onSaved={(updated) => {
+            refreshTags(updated);
+            setEditing(false);
+          }}
+        />
+      )}
+      {voice.transcript !== null && voiceTarget && (
+        <VoiceTagReviewModal
+          transcript={voice.transcript}
+          saving={voice.busy}
+          error={voice.error}
+          description={voiceTarget.title}
+          onCancel={voice.dismiss}
+          onConfirm={(name) => voice.confirm(name, async (tag) => {
+            refreshTags(await changePhotoTags([voiceTarget], [tag]));
+          })}
+        />
+      )}
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F2942',
-    padding: 16,
+    backgroundColor: colors.blueDark,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    marginBottom: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  backButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    borderRadius: 8,
-  },
-  backText: {
-    color: '#FFFFFF',
-    fontWeight: 'bold',
-    fontSize: 14,
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   topTitle: {
     color: '#FFFFFF',
@@ -244,34 +244,37 @@ const styles = StyleSheet.create({
     marginHorizontal: 8,
   },
   counterText: {
-    color: '#A0AEC0',
+    color: '#CBD5E0',
     fontSize: 13,
     fontWeight: '600',
+    minWidth: 44,
+    textAlign: 'center',
   },
-  content: {
+  viewer: {
     flex: 1,
-    justifyContent: 'space-between',
   },
   imageCard: {
-    flex: 1,
-    backgroundColor: '#1E3A5F',
-    borderRadius: 16,
-    overflow: 'hidden',
-    position: 'relative',
-    maxHeight: 340,
+    height: '100%',
+    backgroundColor: '#091D2F',
+    justifyContent: 'center',
   },
   photo: {
     width: '100%',
     height: '100%',
-    resizeMode: 'cover',
+    resizeMode: 'contain',
   },
-  photoInfoOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(15, 41, 66, 0.85)',
-    padding: 10,
+  details: {
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+  },
+  navRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  photoInfo: {
+    flex: 1,
+    alignItems: 'center',
   },
   photoTitle: {
     color: '#FFFFFF',
@@ -283,38 +286,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 2,
   },
-  navRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginVertical: 10,
-  },
-  navBtn: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-  },
-  navBtnDisabled: {
-    opacity: 0.3,
-  },
-  navBtnText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  swipeHint: {
-    color: '#A0AEC0',
-    fontSize: 11,
-  },
-  tagsContainer: {
-    marginBottom: 10,
-  },
-  tagsHeader: {
-    color: '#CBD5E0',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 6,
+  disabled: {
+    opacity: 0.4,
   },
   tagsScroll: {
     flexDirection: 'row',
@@ -322,80 +295,36 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   actionsBox: {
-    gap: 10,
-    marginBottom: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  voiceAction: {
+    flex: 1,
   },
   manualBtn: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingVertical: 10,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    minHeight: 44,
+    paddingHorizontal: 12,
     borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
   },
   manualBtnText: {
-    color: '#CBD5E0',
+    color: '#FFFFFF',
     fontSize: 13,
+    fontWeight: '600',
   },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 12,
   },
   emptyText: {
-    color: '#A0AEC0',
+    color: '#CBD5E0',
     fontSize: 16,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 320,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 20,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#0F2942',
-    marginBottom: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
-    borderRadius: 8,
-    padding: 10,
-    fontSize: 14,
-    marginBottom: 14,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-  },
-  modalActionBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 6,
-  },
-  cancelBtn: {
-    backgroundColor: '#EDF2F7',
-  },
-  saveBtn: {
-    backgroundColor: '#1E6091',
-  },
-  cancelText: {
-    color: '#4A5568',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  saveText: {
-    color: '#FFFFFF',
-    fontWeight: 'bold',
-    fontSize: 13,
   },
 });

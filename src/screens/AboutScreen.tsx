@@ -1,12 +1,17 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
+import appConfig from '../../app.json';
+import { colors } from '../theme';
+import type { TabNavProp } from '../types/navigation';
 
 export function AboutScreen() {
+  const navigation = useNavigation<TabNavProp>();
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.headerCard}>
         <Text style={styles.appTitle}>Vox Gallery</Text>
-        <Text style={styles.versionBadge}>Versão 1.0.0 (Beta)</Text>
+        <Text style={styles.versionBadge}>Versão {appConfig.expo.version}</Text>
       </View>
 
       <View style={styles.infoCard}>
@@ -31,6 +36,13 @@ export function AboutScreen() {
           e armazenamento 100% offline no dispositivo.
         </Text>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => navigation.navigate('Pastas', { simulateErrorId: Date.now() })}
+        style={styles.demoButton}
+      >
+        <Text style={styles.demoLabel}>Simular erro na galeria</Text>
+      </Pressable>
     </ScrollView>
   );
 }
@@ -38,14 +50,14 @@ export function AboutScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: colors.background,
   },
   content: {
     padding: 16,
     gap: 12,
   },
   headerCard: {
-    backgroundColor: '#0F2942',
+    backgroundColor: colors.blueDark,
     padding: 20,
     borderRadius: 12,
     alignItems: 'center',
@@ -74,7 +86,7 @@ const styles = StyleSheet.create({
   sectionHeader: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#1E6091',
+    color: colors.blue,
     marginBottom: 8,
   },
   authorName: {
@@ -89,5 +101,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 4,
   },
+  demoButton: { backgroundColor: colors.blueLight, minHeight: 44, paddingHorizontal: 14, borderRadius: 10, justifyContent: 'center' },
+  demoLabel: { color: colors.blueDark, fontWeight: '700' },
 });
 

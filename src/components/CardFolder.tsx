@@ -1,20 +1,22 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { Text, StyleSheet, Pressable } from 'react-native';
 
 interface CardFolderProps {
   title: string;
   photoCount: number;
   onPress: () => void;
-  icon?: string;
+  icon?: 'folder-outline' | 'images-outline';
 }
 
-export function CardFolder({ title, photoCount, onPress, icon = '📁' }: CardFolderProps) {
+export function CardFolder({ title, photoCount, onPress, icon = 'folder-outline' }: CardFolderProps) {
   return (
     <Pressable
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
       onPress={onPress}
+      accessibilityRole="button"
     >
-      <Text style={styles.icon}>{icon}</Text>
+      <Ionicons name={icon} size={30} color="#1E6091" style={styles.icon} />
       <Text style={styles.title} numberOfLines={1}>{title}</Text>
       <Text style={styles.count}>{photoCount} fotos</Text>
     </Pressable>
@@ -23,7 +25,7 @@ export function CardFolder({ title, photoCount, onPress, icon = '📁' }: CardFo
 
 const styles = StyleSheet.create({
   card: {
-    width: '48%',
+    width: '100%',
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,
@@ -35,7 +37,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF2F7',
   },
   icon: {
-    fontSize: 32,
     marginBottom: 8,
   },
   title: {
