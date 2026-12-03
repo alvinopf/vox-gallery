@@ -1,92 +1,113 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Image } from 'react-native';
-import { getFolders, Photo } from '../services/folderService';
+import { Ionicons } from '@react-native-vector-icons/ionicons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, View, Text, StyleSheet, Pressable } from 'react-native';
+import { PhotoGrid } from '../components/PhotoGrid';
+import { TagBadge } from '../components/TagBadge';
+import { matchTags, TagPager, TagSearch } from '../components/TagPager';
+import { filterPhotosByTags, getAllPhotos } from '../services/folderService';
+import type { Photo } from '../services/folderService';
+import type { RootStackNavigationProp } from '../types/navigation';
+import { colors } from '../theme';
 
 export function FilterScreen() {
-  const [allPhotos, setAllPhotos] = useState<Photo[]>([]);
-  const [availableTags, setAvailableTags] = useState<string[]>([]);
-  const [selectedTags, setSelectedTags] = useState<string[]>(['Campos do Jordão']);
+  const navigation = useNavigation<RootStackNavigationProp>();
+  const [allPhotos, setAllPhotos] = useState<Photo[] | null>(null);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [withoutTags, setWithoutTags] = useState(false);
+  const [query, setQuery] = useState('');
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
-  useEffect(() => {
-    async function loadData() {
-      const folders = await getFolders();
-      const photos: Photo[] = [];
-      const tagsSet = new Set<string>();
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setLoadError(false);
 
-      folders.forEach((f) => {
-        f.photos.forEach((p) => {
-          photos.push(p);
-          p.tags.forEach((t) => tagsSet.add(t));
-        });
-      });
-
+    getAllPhotos().then((photos) => {
+      if (!active) return;
+      const available = new Set(photos.flatMap((photo) => photo.tags));
       setAllPhotos(photos);
-      setAvailableTags(Array.from(tagsSet));
-    }
-    loadData();
-  }, []);
+      setSelectedTags((current) => current.filter((tag) => available.has(tag)));
+    }).catch(() => {
+      if (active) setLoadError(true);
+    });
+
+    return () => { active = false; };
+  }, [retry]));
 
   function toggleTag(tag: string) {
-    if (selectedTags.includes(tag)) {
-      setSelectedTags(selectedTags.filter((t) => t !== tag));
-    } else {
-      setSelectedTags([...selectedTags, tag]);
-    }
+    setWithoutTags(false);
+    setSelectedTags((current) => current.includes(tag)
+      ? current.filter((name) => name !== tag)
+      : [...current, tag]);
   }
 
-  const filteredPhotos = allPhotos.filter((photo) => {
-    if (selectedTags.length === 0) return true;
-    return selectedTags.some((tag) => photo.tags.includes(tag));
-  });
+  const availableTags = [...new Set((allPhotos ?? []).flatMap((photo) => photo.tags))];
+  const visibleTags = matchTags(availableTags, query);
+  const filteredPhotos = filterPhotosByTags(allPhotos ?? [], selectedTags, withoutTags);
 
   return (
     <View style={styles.container}>
       <View style={styles.filterCard}>
         <View style={styles.filterHeader}>
-          <Text style={styles.filterTitle}>Filtrar por Tags</Text>
-          <Pressable onPress={() => setSelectedTags([])}>
-            <Text style={styles.clearBtnText}>Limpar</Text>
+          <Text style={styles.filterTitle}>Filtrar por tags</Text>
+          {(selectedTags.length > 0 || withoutTags || !!query) && (
+            <Pressable accessibilityRole="button" onPress={() => {
+              setSelectedTags([]);
+              setWithoutTags(false);
+              setQuery('');
+            }} style={styles.button}>
+              <Text style={styles.clearBtnText}>Limpar</Text>
+            </Pressable>
+          )}
+        </View>
+        {!!allPhotos && !loadError && (
+          <>
+            <TagSearch value={query} onChange={setQuery} />
+            <TagPager
+              key={query}
+              tags={visibleTags}
+              emptyMessage={query.trim() ? 'Nenhuma tag encontrada.' : 'Nenhuma tag nas fotos.'}
+              renderTag={(tag) => <TagBadge compact name={tag} selected={selectedTags.includes(tag)} onPress={() => toggleTag(tag)} />}
+            />
+            <View style={styles.filterHeader}>
+              <TagBadge name="Sem tags" selected={withoutTags} onPress={() => {
+                setWithoutTags(!withoutTags);
+                setSelectedTags([]);
+              }} />
+              {withoutTags && filteredPhotos.length > 0 && (
+                <Pressable accessibilityRole="button" onPress={() => navigation.navigate('UntaggedPhotos')} style={styles.button}>
+                  <Text style={styles.clearBtnText}>Selecionar fotos</Text>
+                </Pressable>
+              )}
+            </View>
+          </>
+        )}
+        {allPhotos && !loadError && (
+          <Text style={styles.resultCount}>{filteredPhotos.length === 1 ? '1 foto' : `${filteredPhotos.length} fotos`}</Text>
+        )}
+      </View>
+
+      {loadError ? (
+        <View style={styles.message}>
+          <Ionicons name="alert-circle-outline" size={25} color={colors.blue} />
+          <Text style={styles.resultCount}>Não foi possível carregar as fotos.</Text>
+          <Pressable accessibilityRole="button" onPress={() => setRetry((value) => value + 1)} style={styles.button}>
+            <Text style={styles.clearBtnText}>Tentar novamente</Text>
           </Pressable>
         </View>
-
-        <View style={styles.checkboxGrid}>
-          {availableTags.map((tag) => {
-            const isSelected = selectedTags.includes(tag);
-            return (
-              <Pressable
-                key={tag}
-                style={[styles.checkboxItem, isSelected && styles.checkboxItemSelected]}
-                onPress={() => toggleTag(tag)}
-              >
-                <Text style={styles.checkboxCheck}>{isSelected ? '☑' : '☐'}</Text>
-                <Text style={[styles.checkboxLabel, isSelected && styles.checkboxLabelSelected]}>
-                  {tag}
-                </Text>
-              </Pressable>
-            );
+      ) : allPhotos ? (
+        <PhotoGrid
+          photos={filteredPhotos}
+          onOpen={(photo) => navigation.navigate('Swipe', {
+            initialPhotoId: photo.id,
+            folderName: 'Resultados',
+            filterTags: selectedTags,
+            withoutTags,
           })}
-        </View>
-      </View>
-
-      <View style={styles.activeFilterNotice}>
-        <Text style={styles.activeFilterText}>
-          {selectedTags.length > 0
-            ? `Exibindo ${filteredPhotos.length} fotos para: ${selectedTags.join(', ')}`
-            : `Exibindo todas as ${filteredPhotos.length} fotos`}
-        </Text>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.galleryGrid}>
-        {filteredPhotos.map((photo) => (
-          <View key={photo.id} style={styles.photoItem}>
-            <Image source={{ uri: photo.uri }} style={styles.photoThumb} />
-            <View style={styles.photoInfo}>
-              <Text style={styles.photoCaption} numberOfLines={1}>{photo.title}</Text>
-              <Text style={styles.photoDate}>{photo.date}</Text>
-            </View>
-          </View>
-        ))}
-      </ScrollView>
+          emptyMessage={withoutTags ? 'Nenhuma foto sem tags.' : 'Nenhuma foto encontrada com as tags selecionadas.'}
+        />
+      ) : <ActivityIndicator style={styles.message} size="large" color={colors.blue} />}
     </View>
   );
 }
@@ -94,108 +115,44 @@ export function FilterScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
-    padding: 16,
+    backgroundColor: colors.background,
   },
   filterCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    elevation: 2,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 6,
   },
   filterHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    minHeight: 38,
   },
   filterTitle: {
+    color: colors.blueDark,
     fontSize: 16,
-    fontWeight: 'bold',
-    color: '#0F2942',
+    fontWeight: '700',
+  },
+  button: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
   },
   clearBtnText: {
-    fontSize: 12,
-    color: '#3182CE',
-    fontWeight: '600',
+    color: colors.blue,
+    fontWeight: '700',
+    fontSize: 13,
   },
-  checkboxGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  resultCount: {
+    color: '#475569',
+    fontSize: 13,
+    marginVertical: 4,
   },
-  checkboxItem: {
-    flexDirection: 'row',
+  message: {
+    flex: 1,
+    justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#EDF2F7',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-  },
-  checkboxItemSelected: {
-    backgroundColor: '#EBF8FF',
-    borderColor: '#3182CE',
-    borderWidth: 1,
-  },
-  checkboxCheck: {
-    fontSize: 14,
-    marginRight: 6,
-    color: '#3182CE',
-  },
-  checkboxLabel: {
-    fontSize: 13,
-    color: '#4A5568',
-  },
-  checkboxLabelSelected: {
-    color: '#2B6CB0',
-    fontWeight: 'bold',
-  },
-  activeFilterNotice: {
-    backgroundColor: '#E2E8F0',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  activeFilterText: {
-    fontSize: 12,
-    color: '#2D3748',
-    fontWeight: '500',
-  },
-  galleryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingBottom: 20,
-  },
-  photoItem: {
-    width: '48%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#CBD5E0',
-    elevation: 2,
-  },
-  photoThumb: {
-    width: '100%',
-    height: 120,
-    resizeMode: 'cover',
-  },
-  photoInfo: {
-    padding: 8,
-  },
-  photoCaption: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#2D3748',
-  },
-  photoDate: {
-    fontSize: 11,
-    color: '#718096',
-    marginTop: 2,
+    padding: 20,
   },
 });

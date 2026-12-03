@@ -1,46 +1,69 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, Modal } from 'react-native';
-import { getStoredTags, storeTags } from '../services/storageService';
-
-const defaultTagsList = [
-  'Aniversário Dany',
-  'Campos do Jordão',
-  'Família',
-  'Viagem',
-  'Natureza',
-  'Praia',
-  'Amigos',
-  'Trabalho',
-];
+import { Ionicons } from '@react-native-vector-icons/ionicons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
+import { Alert, View, Text, StyleSheet, Pressable, ScrollView, TextInput, Modal } from 'react-native';
+import { createCatalogTag, deleteCatalogTag, getCatalogTags, renameCatalogTag } from '../services/folderService';
+import type { RootStackNavigationProp } from '../types/navigation';
+import { colors } from '../theme';
 
 export function TagsScreen() {
+  const navigation = useNavigation<RootStackNavigationProp>();
   const [tags, setTags] = useState<string[]>([]);
   const [modalVisible, setModalVisible] = useState<boolean>(false);
   const [newTagText, setNewTagText] = useState<string>('');
+  const [editingTag, setEditingTag] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
-  useEffect(() => {
-    async function loadTags() {
-      const stored = await getStoredTags(defaultTagsList);
-      setTags(stored);
-    }
-    loadTags();
-  }, []);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    getCatalogTags().then((catalog) => {
+      if (active) setTags(catalog);
+    }).catch(() => {
+      if (active) Alert.alert('Erro ao carregar', 'Não foi possível carregar as tags.');
+    });
+    return () => { active = false; };
+  }, []));
 
-  async function handleAddTag() {
-    const trimmed = newTagText.trim();
-    if (trimmed && !tags.includes(trimmed)) {
-      const updated = [...tags, trimmed];
+  function openTagEditor(tag: string | null) {
+    setFormError('');
+    setEditingTag(tag);
+    setNewTagText(tag ?? '');
+    setModalVisible(true);
+  }
+
+  async function handleSaveTag() {
+    const name = newTagText.trim();
+    if (!name || saving) return;
+
+    setSaving(true);
+    setFormError('');
+    try {
+      const updated = editingTag === null ? await createCatalogTag(name) : await renameCatalogTag(editingTag, name);
       setTags(updated);
-      await storeTags(updated);
-      setNewTagText('');
       setModalVisible(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Não foi possível salvar a tag.');
+    } finally {
+      setSaving(false);
     }
   }
 
-  async function handleDeleteTag(tagToDelete: string) {
-    const updated = tags.filter((tag) => tag !== tagToDelete);
-    setTags(updated);
-    await storeTags(updated);
+  function confirmDeleteTag(tag: string) {
+    Alert.alert('Excluir tag do catálogo', `Excluir a tag "${tag}" da lista?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Excluir',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            setTags(await deleteCatalogTag(tag));
+          } catch {
+            Alert.alert('Erro ao excluir', 'Não foi possível excluir a tag.');
+          }
+        },
+      },
+    ]);
   }
 
   return (
@@ -48,28 +71,45 @@ export function TagsScreen() {
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Gestão de Tags</Text>
-          <Text style={styles.subtitle}>Total de {tags.length} etiquetas salvas no disco</Text>
+          <Text style={styles.subtitle}>Toque em uma tag para escolher fotos.</Text>
         </View>
         <Pressable
           style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}
-          onPress={() => setModalVisible(true)}
+          accessibilityRole="button"
+          onPress={() => openTagEditor(null)}
         >
-          <Text style={styles.addButtonText}>+ Nova</Text>
+          <Ionicons name="add" size={18} color="#FFFFFF" />
+          <Text style={styles.addButtonText}>Nova</Text>
         </Pressable>
       </View>
 
       <ScrollView contentContainerStyle={styles.listContainer}>
         {tags.map((tag) => (
           <View key={tag} style={styles.tagCard}>
-            <View style={styles.tagInfo}>
-              <Text style={styles.tagIcon}>🏷️</Text>
-              <Text style={styles.tagName}>{tag}</Text>
-            </View>
             <Pressable
-              style={styles.deleteButton}
-              onPress={() => handleDeleteTag(tag)}
+              accessibilityRole="button"
+              accessibilityLabel={`Escolher fotos para ${tag}`}
+              style={styles.tagInfo}
+              onPress={() => navigation.navigate('AssignTag', { tagName: tag })}
             >
-              <Text style={styles.deleteText}>🗑️ Excluir</Text>
+              <Ionicons name="pricetag-outline" size={19} color={colors.blue} />
+              <Text numberOfLines={1} style={styles.tagName}>{tag}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Editar tag ${tag}`}
+              style={styles.iconButton}
+              onPress={() => openTagEditor(tag)}
+            >
+              <Ionicons name="create-outline" size={20} color={colors.blue} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Excluir tag ${tag}`}
+              style={styles.iconButton}
+              onPress={() => confirmDeleteTag(tag)}
+            >
+              <Ionicons name="trash-outline" size={20} color={colors.blue} />
             </Pressable>
           </View>
         ))}
@@ -79,33 +119,36 @@ export function TagsScreen() {
         visible={modalVisible}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={() => { if (!saving) setModalVisible(false); }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Nova Tag</Text>
+            <Text style={styles.modalTitle}>{editingTag === null ? 'Nova tag' : 'Editar tag'}</Text>
             <TextInput
               style={styles.input}
               placeholder="Nome da tag (ex: Formatura)"
               value={newTagText}
               onChangeText={setNewTagText}
+              onSubmitEditing={handleSaveTag}
+              editable={!saving}
+              returnKeyType="done"
               autoFocus
             />
+            {!!formError && <Text accessibilityRole="alert" style={styles.errorText}>{formError}</Text>}
             <View style={styles.modalActions}>
               <Pressable
                 style={[styles.modalBtn, styles.cancelBtn]}
-                onPress={() => {
-                  setNewTagText('');
-                  setModalVisible(false);
-                }}
+                disabled={saving}
+                onPress={() => setModalVisible(false)}
               >
                 <Text style={styles.cancelText}>Cancelar</Text>
               </Pressable>
               <Pressable
-                style={[styles.modalBtn, styles.confirmBtn]}
-                onPress={handleAddTag}
+                style={[styles.modalBtn, styles.confirmBtn, (saving || !newTagText.trim()) && styles.disabled]}
+                disabled={saving || !newTagText.trim()}
+                onPress={handleSaveTag}
               >
-                <Text style={styles.confirmText}>Adicionar</Text>
+                <Text style={styles.confirmText}>{saving ? 'Salvando…' : 'Salvar'}</Text>
               </Pressable>
             </View>
           </View>
@@ -118,7 +161,7 @@ export function TagsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: colors.background,
     padding: 16,
   },
   header: {
@@ -131,7 +174,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: '#0F2942',
+    color: colors.blueDark,
   },
   subtitle: {
     fontSize: 12,
@@ -139,7 +182,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   addButton: {
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: 20,
@@ -161,36 +207,30 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    padding: 14,
+    paddingHorizontal: 10,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   tagInfo: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-  },
-  tagIcon: {
-    fontSize: 18,
+    minHeight: 52,
+    paddingHorizontal: 4,
   },
   tagName: {
+    flex: 1,
     fontSize: 15,
     fontWeight: '600',
     color: '#2D3748',
   },
-  deleteButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    backgroundColor: '#FFF5F5',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#FEB2B2',
-  },
-  deleteText: {
-    fontSize: 12,
-    color: '#E53E3E',
-    fontWeight: '600',
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalOverlay: {
     flex: 1,
@@ -235,7 +275,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF2F7',
   },
   confirmBtn: {
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
   },
   cancelText: {
     color: '#4A5568',
@@ -244,5 +284,12 @@ const styles = StyleSheet.create({
   confirmText: {
     color: '#FFFFFF',
     fontWeight: 'bold',
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  errorText: {
+    color: '#9B2C2C',
+    marginBottom: 12,
   },
 });

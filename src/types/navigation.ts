@@ -4,15 +4,25 @@ import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 
 export type RootStackParamList = {
   MainTabs: undefined;
+  Album: {
+    folderId: string;
+    folderName: string;
+  };
+  AssignTag: {
+    tagName: string;
+  };
+  UntaggedPhotos: undefined;
   Swipe: {
+    folderName: string;
+    initialPhotoId: string;
     folderId?: string;
-    folderName?: string;
-    initialPhotoIndex?: number;
+    filterTags?: string[];
+    withoutTags?: boolean;
   };
 };
 
 export type TabParamList = {
-  Pastas: undefined;
+  Pastas: { simulateErrorId?: number } | undefined;
   Tags: undefined;
   Buscar: undefined;
   Sobre: undefined;

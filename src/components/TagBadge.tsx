@@ -1,32 +1,41 @@
+import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
-import { Text, StyleSheet, Pressable } from 'react-native';
+import { Text, StyleSheet, Pressable, View } from 'react-native';
+import { colors } from '../theme';
 
 interface TagBadgeProps {
   name: string;
   selected?: boolean;
   onPress?: () => void;
   onRemove?: () => void;
+  compact?: boolean;
 }
 
-export function TagBadge({ name, selected = false, onPress, onRemove }: TagBadgeProps) {
+export function TagBadge({ name, selected = false, onPress, onRemove, compact = false }: TagBadgeProps) {
   return (
-    <Pressable
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.badge,
         selected ? styles.badgeSelected : styles.badgeDefault,
-        pressed && styles.badgePressed,
+        compact && styles.compact,
       ]}
-      onPress={onPress}
     >
-      <Text style={[styles.text, selected ? styles.textSelected : styles.textDefault]}>
-        {name}
-      </Text>
+      <Pressable
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={name}
+        accessibilityState={onPress ? { selected } : undefined}
+        onPress={onPress}
+        disabled={!onPress}
+        style={compact && styles.compactLabel}
+      >
+        <Text numberOfLines={compact ? 2 : undefined} style={[styles.text, compact && styles.compactText, selected ? styles.textSelected : styles.textDefault]}>{name}</Text>
+      </Pressable>
       {onRemove && (
-        <Pressable onPress={onRemove} hitSlop={8} style={styles.removeBtn}>
-          <Text style={styles.removeText}>×</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Remover tag ${name}`} onPress={onRemove} hitSlop={8} style={styles.removeBtn}>
+          <Ionicons name="close" size={16} color={selected ? '#FFFFFF' : '#0F2942'} />
         </Pressable>
       )}
-    </Pressable>
+    </View>
   );
 }
 
@@ -39,22 +48,20 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   badgeDefault: {
-    backgroundColor: '#2B6CB0',
+    backgroundColor: colors.blueLight,
   },
   badgeSelected: {
-    backgroundColor: '#3182CE',
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
+    backgroundColor: colors.blue,
   },
-  badgePressed: {
-    opacity: 0.8,
-  },
+  compact: { minHeight: 40, paddingVertical: 4, paddingHorizontal: 7 },
+  compactLabel: { flex: 1, minWidth: 0 },
+  compactText: { fontSize: 12, lineHeight: 14 },
   text: {
     fontSize: 13,
     fontWeight: '500',
   },
   textDefault: {
-    color: '#FFFFFF',
+    color: colors.blueDark,
   },
   textSelected: {
     color: '#FFFFFF',
@@ -62,11 +69,5 @@ const styles = StyleSheet.create({
   },
   removeBtn: {
     marginLeft: 6,
-  },
-  removeText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    lineHeight: 16,
-    fontWeight: 'bold',
   },
 });

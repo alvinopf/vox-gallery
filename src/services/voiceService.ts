@@ -42,8 +42,13 @@ export async function startRecording(): Promise<void> {
     encoding: 'int16',
   });
 
-  await stream.start();
-  await stream.startFileRecordingAsync({ format: 'wav' });
+  try {
+    await stream.start();
+    await stream.startFileRecordingAsync({ format: 'wav' });
+  } catch (error) {
+    stream.stop();
+    throw error;
+  }
   currentStream = stream;
 }
 
@@ -55,8 +60,7 @@ export async function stopRecordingAndTranscribe(): Promise<string> {
   const stream = currentStream;
   currentStream = null;
 
-  const recordingResult = await stream.stopFileRecordingAsync();
-  stream.stop();
+  const recordingResult = await stream.stopFileRecordingAsync().finally(() => stream.stop());
 
   const uri = recordingResult.uri;
   if (!uri) {
