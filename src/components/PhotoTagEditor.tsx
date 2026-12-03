@@ -11,9 +11,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { changePhotoTags, getCatalogTags } from '../services/folderService';
+import { useVoiceTag } from '../hooks/useVoiceTag';
+import { changePhotoTags, getSuggestedTags } from '../services/folderService';
 import type { Photo } from '../services/folderService';
+import { colors } from '../theme';
 import { TagBadge } from './TagBadge';
+import { matchTags, TagPager, TagSearch } from './TagPager';
+import { VoiceButton } from './VoiceButton';
+import { VoiceTagReview } from './VoiceTagReview';
 
 type PhotoTagEditorProps = {
   photos: Photo[];
@@ -26,12 +31,15 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
   const [additions, setAdditions] = useState<string[]>([]);
   const [removals, setRemovals] = useState<string[]>([]);
   const [text, setText] = useState('');
+  const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const voice = useVoiceTag();
+  const editingDisabled = saving || voice.listening || voice.busy;
 
   useEffect(() => {
     let active = true;
-    getCatalogTags().then((tags) => {
+    getSuggestedTags().then((tags) => {
       if (active) setCatalog(tags);
     }).catch(() => {
       if (active) setError('Não foi possível carregar as tags salvas.');
@@ -39,10 +47,14 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
     return () => { active = false; };
   }, []);
 
-  const appliedTags = [...new Set(photos.flatMap((photo) => photo.tags))];
+  const tagCounts = new Map<string, number>();
+  for (const photo of photos) {
+    for (const tag of photo.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+  }
+  const appliedTags = [...tagCounts.keys()];
   const displayedTags = [...new Set([...appliedTags, ...additions])];
-  const remainingTags = catalog.filter((tag) => !displayedTags.includes(tag));
-  const canSave = !saving && !!(additions.length || removals.length || text.trim());
+  const tags = matchTags([...new Set([...displayedTags, ...catalog])], query);
+  const canSave = !editingDisabled && !!(additions.length || removals.length || text.trim());
 
   function addTag(tag: string) {
     if (!tag) return;
@@ -56,11 +68,14 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
   }
 
   function addTypedTag() {
+    if (editingDisabled || !text.trim()) return;
     addTag(text.trim());
     setText('');
+    setQuery('');
   }
 
   async function save() {
+    if (!canSave) return;
     const typedTag = text.trim();
     setSaving(true);
     setError('');
@@ -75,48 +90,36 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
     }
   }
 
+  function close() {
+    if (editingDisabled) return;
+    if (voice.transcript !== null) voice.dismiss();
+    else onClose();
+  }
+
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => { if (!saving) onClose(); }}>
+    <Modal visible transparent animationType="fade" onRequestClose={close}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
-        <View style={styles.card}>
+        {voice.transcript !== null ? (
+          <VoiceTagReview
+            transcript={voice.transcript}
+            saving={voice.busy}
+            error={voice.error}
+            onCancel={voice.dismiss}
+            onConfirm={(name) => voice.confirm(name, (tag) => { addTag(tag); setQuery(''); })}
+            confirmLabel="Adicionar ao editor"
+            description="A tag será aplicada ao tocar em Salvar tags."
+          />
+        ) : <View style={styles.card}>
           <View style={styles.heading}>
             <View style={styles.headingText}>
               <Text style={styles.title}>Editar tags</Text>
               <Text style={styles.secondary}>{photos.length === 1 ? '1 foto selecionada' : `${photos.length} fotos selecionadas`}</Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Fechar" disabled={saving} onPress={onClose} style={styles.close}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Fechar" disabled={editingDisabled} onPress={close} style={styles.close}>
               <Ionicons name="close" size={24} color="#475569" />
             </Pressable>
           </View>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sections}>
-            <Text style={styles.label}>Tags das fotos</Text>
-            {displayedTags.length === 0 && <Text style={styles.secondary}>Nenhuma tag aplicada.</Text>}
-            <View style={styles.chips}>
-              {displayedTags.map((tag) => {
-                const removed = removals.includes(tag);
-                const count = additions.includes(tag) ? photos.length : photos.filter((photo) => photo.tags.includes(tag)).length;
-                const name = count < photos.length ? `${tag} (${count}/${photos.length})` : tag;
-                return (
-                  <TagBadge
-                    key={tag}
-                    name={removed ? `${tag} · remover` : name}
-                    selected={!removed && count === photos.length}
-                    onPress={!saving && (removed || count < photos.length) ? () => addTag(tag) : undefined}
-                    onRemove={!saving && !removed ? () => removeTag(tag) : undefined}
-                  />
-                );
-              })}
-            </View>
-            {remainingTags.length > 0 && (
-              <>
-                <Text style={styles.label}>Adicionar uma tag existente</Text>
-                <View style={styles.chips}>
-                  {remainingTags.map((tag) => (
-                    <TagBadge key={tag} name={tag} onPress={saving ? undefined : () => addTag(tag)} />
-                  ))}
-                </View>
-              </>
-            )}
             <Text style={styles.label}>Nova tag</Text>
             <View style={styles.inputRow}>
               <TextInput
@@ -124,16 +127,38 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
                 value={text}
                 onChangeText={setText}
                 onSubmitEditing={addTypedTag}
-                editable={!saving}
+                editable={!editingDisabled}
                 placeholder="Digite o nome"
                 placeholderTextColor="#64748B"
                 returnKeyType="done"
                 style={styles.input}
               />
-              <Pressable accessibilityRole="button" accessibilityLabel="Adicionar tag" onPress={addTypedTag} disabled={!text.trim() || saving} style={styles.close}>
-                <Ionicons name="add-circle-outline" size={25} color="#1E6091" />
+              <Pressable accessibilityRole="button" accessibilityLabel="Adicionar tag" onPress={addTypedTag} disabled={!text.trim() || editingDisabled} style={styles.close}>
+                <Ionicons name="add-circle-outline" size={25} color={colors.blue} />
               </Pressable>
             </View>
+            <VoiceButton title="Gravar tag por voz" isListening={voice.listening} busy={voice.busy} disabled={saving} onPress={voice.toggle} />
+            <Text style={styles.label}>Tags das fotos e do catálogo</Text>
+            <TagSearch value={query} onChange={setQuery} />
+            <TagPager
+              key={query}
+              tags={tags}
+              emptyMessage={query.trim() ? 'Nenhuma tag encontrada.' : 'Nenhuma tag disponível.'}
+              renderTag={(tag) => {
+                const removed = removals.includes(tag);
+                const count = additions.includes(tag) ? photos.length : tagCounts.get(tag) ?? 0;
+                const name = count > 0 && count < photos.length ? `${tag} (${count}/${photos.length})` : tag;
+                return (
+                  <TagBadge
+                    compact
+                    name={removed ? `${tag} · remover` : name}
+                    selected={!removed && count > 0}
+                    onPress={!editingDisabled && (removed || count < photos.length) ? () => addTag(tag) : undefined}
+                    onRemove={!editingDisabled && !removed && count > 0 ? () => removeTag(tag) : undefined}
+                  />
+                );
+              }}
+            />
           </ScrollView>
           {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
           <Pressable
@@ -147,7 +172,7 @@ export function PhotoTagEditor({ photos, onClose, onSaved }: PhotoTagEditorProps
           >
             <Text style={styles.saveText}>{saving ? 'Salvando…' : 'Salvar tags'}</Text>
           </Pressable>
-        </View>
+        </View>}
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -158,7 +183,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: 20,
-    backgroundColor: 'rgba(15, 41, 66, 0.55)',
+    backgroundColor: colors.overlay,
   },
   card: {
     alignSelf: 'center',
@@ -180,7 +205,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#0F2942',
+    color: colors.blueDark,
   },
   label: {
     fontSize: 14,
@@ -199,11 +224,6 @@ const styles = StyleSheet.create({
   },
   sections: {
     gap: 10,
-  },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
   },
   inputRow: {
     flexDirection: 'row',
@@ -226,7 +246,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 13,
     borderRadius: 8,
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
   },
   saveText: {
     color: '#FFFFFF',

@@ -6,6 +6,7 @@ import { FoldersScreen } from '../screens/FoldersScreen';
 import { TagsScreen } from '../screens/TagsScreen';
 import { FilterScreen } from '../screens/FilterScreen';
 import { AboutScreen } from '../screens/AboutScreen';
+import { colors } from '../theme';
 
 const Tab = createBottomTabNavigator<TabParamList>();
 const tabIcons = {
@@ -20,13 +21,13 @@ export function TabRoutes() {
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerStyle: {
-          backgroundColor: '#0F2942',
+          backgroundColor: colors.blueDark,
         },
         headerTintColor: '#FFFFFF',
         headerTitleStyle: {
           fontWeight: 'bold',
         },
-        tabBarActiveTintColor: '#1E6091',
+        tabBarActiveTintColor: colors.blue,
         tabBarInactiveTintColor: '#718096',
         tabBarStyle: {
           backgroundColor: '#FFFFFF',

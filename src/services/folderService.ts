@@ -148,6 +148,10 @@ export async function getFolders(simulateError = false): Promise<Folder[]> {
   }
 
   await api.get('/posts/1').catch(() => undefined);
+  return getMediaFolders();
+}
+
+export async function getMediaFolders(): Promise<Folder[]> {
   const { folders } = await getTagData();
   const realFolders: Folder[] = [];
 
@@ -208,12 +212,19 @@ export async function getAllPhotos(): Promise<Photo[]> {
   return withStoredTags([...new Map(allPhotos.map((photo) => [photo.id, photo])).values()], stored);
 }
 
-export function filterPhotosByTags(photos: Photo[], tags: string[]): Photo[] {
+export function filterPhotosByTags(photos: Photo[], tags: string[], withoutTags = false): Photo[] {
+  if (withoutTags) return photos.filter((photo) => photo.tags.length === 0);
   return tags.length ? photos.filter((photo) => tags.some((tag) => photo.tags.includes(tag))) : photos;
 }
 
 export async function getCatalogTags(): Promise<string[]> {
   return (await getTagData()).catalog;
+}
+
+export async function getSuggestedTags(): Promise<string[]> {
+  const { catalog, recent } = await getTagData();
+  const available = new Set(catalog);
+  return [...new Set([...recent.filter((tag) => available.has(tag)), ...catalog])];
 }
 
 export async function createCatalogTag(name: string): Promise<string[]> {
@@ -227,6 +238,7 @@ export async function createCatalogTag(name: string): Promise<string[]> {
 export async function deleteCatalogTag(name: string): Promise<string[]> {
   const { catalog } = await updateTagData((data) => {
     data.catalog = data.catalog.filter((tag) => tag !== name);
+    data.recent = data.recent.filter((tag) => tag !== name);
   });
   return catalog;
 }
@@ -239,6 +251,7 @@ export async function renameCatalogTag(current: string, name: string): Promise<s
     data.catalog = data.catalog.map((tag) => tag === current ? name : tag);
 
     const rename = (tags: string[]) => [...new Set(tags.map((tag) => tag === current ? name : tag))];
+    data.recent = rename(data.recent);
     for (const folder of sampleFolders) {
       data.folders[folder.id] ??= folder.tags;
       for (const photo of folder.photos) data.photos[photo.id] ??= photo.tags;
@@ -261,12 +274,15 @@ export async function changePhotoTags(
       data.photos[photo.id] = [...new Set([...previous.filter((tag) => !removals.includes(tag)), ...additions])];
     }
     data.catalog = [...new Set([...data.catalog, ...additions])];
+    if (photos.length && additions.length) {
+      data.recent = [...new Set([...additions].reverse().concat(data.recent))].slice(0, 30);
+    }
   });
   return updated;
 }
 
-export async function addTagToFolder(folder: Folder, tag: string): Promise<number> {
-  const photos = await getFolderPhotos(folder.id, folder.name);
+export async function addTagToFolder(folder: Folder, tag: string, folderPhotos?: Photo[]): Promise<number> {
+  const photos = folderPhotos ?? await getFolderPhotos(folder.id, folder.name);
   if (photos.length === 0) return 0;
 
   await updateTagData((data) => {
@@ -275,6 +291,7 @@ export async function addTagToFolder(folder: Folder, tag: string): Promise<numbe
       data.photos[photo.id] = [...new Set([...(data.photos[photo.id] ?? photo.tags), tag])];
     }
     data.catalog = [...new Set([...data.catalog, tag])];
+    data.recent = [tag, ...data.recent.filter((name) => name !== tag)].slice(0, 30);
   });
   return photos.length;
 }

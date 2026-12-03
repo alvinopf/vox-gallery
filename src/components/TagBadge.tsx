@@ -1,24 +1,34 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import React from 'react';
 import { Text, StyleSheet, Pressable, View } from 'react-native';
+import { colors } from '../theme';
 
 interface TagBadgeProps {
   name: string;
   selected?: boolean;
   onPress?: () => void;
   onRemove?: () => void;
+  compact?: boolean;
 }
 
-export function TagBadge({ name, selected = false, onPress, onRemove }: TagBadgeProps) {
+export function TagBadge({ name, selected = false, onPress, onRemove, compact = false }: TagBadgeProps) {
   return (
     <View
       style={[
         styles.badge,
         selected ? styles.badgeSelected : styles.badgeDefault,
+        compact && styles.compact,
       ]}
     >
-      <Pressable accessibilityRole={onPress ? 'button' : undefined} onPress={onPress} disabled={!onPress}>
-        <Text style={[styles.text, selected ? styles.textSelected : styles.textDefault]}>{name}</Text>
+      <Pressable
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={name}
+        accessibilityState={onPress ? { selected } : undefined}
+        onPress={onPress}
+        disabled={!onPress}
+        style={compact && styles.compactLabel}
+      >
+        <Text numberOfLines={compact ? 2 : undefined} style={[styles.text, compact && styles.compactText, selected ? styles.textSelected : styles.textDefault]}>{name}</Text>
       </Pressable>
       {onRemove && (
         <Pressable accessibilityRole="button" accessibilityLabel={`Remover tag ${name}`} onPress={onRemove} hitSlop={8} style={styles.removeBtn}>
@@ -38,17 +48,20 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   badgeDefault: {
-    backgroundColor: '#E6EFF6',
+    backgroundColor: colors.blueLight,
   },
   badgeSelected: {
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
   },
+  compact: { minHeight: 40, paddingVertical: 4, paddingHorizontal: 7 },
+  compactLabel: { flex: 1, minWidth: 0 },
+  compactText: { fontSize: 12, lineHeight: 14 },
   text: {
     fontSize: 13,
     fontWeight: '500',
   },
   textDefault: {
-    color: '#0F2942',
+    color: colors.blueDark,
   },
   textSelected: {
     color: '#FFFFFF',

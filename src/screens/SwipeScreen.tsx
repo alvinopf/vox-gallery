@@ -18,32 +18,34 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PhotoTagEditor } from '../components/PhotoTagEditor';
 import { TagBadge } from '../components/TagBadge';
 import { VoiceButton } from '../components/VoiceButton';
+import { VoiceTagReviewModal } from '../components/VoiceTagReview';
+import { useVoiceTag } from '../hooks/useVoiceTag';
 import { changePhotoTags, filterPhotosByTags, getAllPhotos, getFolderPhotos } from '../services/folderService';
 import type { Photo } from '../services/folderService';
-import { startRecording, stopRecordingAndTranscribe } from '../services/voiceService';
+import { colors } from '../theme';
 import type { SwipeScreenRouteProp } from '../types/navigation';
 
 export function SwipeScreen() {
   const { params } = useRoute<SwipeScreenRouteProp>();
-  const { folderId, folderName, filterTags, initialPhotoId } = params;
+  const { folderId, folderName, filterTags, initialPhotoId, withoutTags } = params;
   const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const gallery = useRef<FlatList<Photo>>(null);
   const initialIndex = useRef(0);
   const [photos, setPhotos] = useState<Photo[] | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isListening, setIsListening] = useState(false);
-  const [processingVoice, setProcessingVoice] = useState(false);
   const [editing, setEditing] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const voicePhoto = useRef<Photo | null>(null);
+  const voice = useVoiceTag();
 
   useEffect(() => {
     let active = true;
     setLoadError(false);
 
     const request = folderId === undefined
-      ? getAllPhotos().then((items) => filterPhotosByTags(items, filterTags ?? []))
+      ? getAllPhotos().then((items) => filterPhotosByTags(items, filterTags ?? [], withoutTags))
       : getFolderPhotos(folderId, folderName);
     request.then((items) => {
       if (!active) return;
@@ -54,10 +56,10 @@ export function SwipeScreen() {
       if (active) setLoadError(true);
     });
     return () => { active = false; };
-  }, [folderId, folderName, filterTags, initialPhotoId, retry]);
+  }, [folderId, folderName, filterTags, initialPhotoId, retry, withoutTags]);
 
   const currentPhoto = photos?.[currentIndex];
-  const voiceInProgress = isListening || processingVoice;
+  const voiceInProgress = voice.listening || voice.busy || voice.transcript !== null;
 
   usePreventRemove(voiceInProgress, () => {
     Alert.alert('Gravação de tag', 'Finalize a gravação antes de sair da foto.');
@@ -78,29 +80,13 @@ export function SwipeScreen() {
     setPhotos((current) => current?.map((photo) => ({ ...photo, tags: updated[photo.id] ?? photo.tags })) ?? null);
   }
 
-  async function handleToggleVoiceTag() {
-    if (!currentPhoto || processingVoice) return;
-
-    setProcessingVoice(true);
-    try {
-      if (isListening) {
-        const recognizedTag = await stopRecordingAndTranscribe();
-        refreshTags(await changePhotoTags([currentPhoto], [recognizedTag]));
-        Alert.alert('Tag de voz salva', `Etiqueta "${recognizedTag}" aplicada à foto.`);
-      } else {
-        await startRecording();
-      }
-      setIsListening(!isListening);
-    } catch (error) {
-      setIsListening(false);
-      Alert.alert(
-        isListening ? 'Reconhecimento de voz' : 'Microfone',
-        error instanceof Error ? error.message : 'Não foi possível processar a gravação.',
-      );
-    } finally {
-      setProcessingVoice(false);
-    }
+  function toggleVoice() {
+    if (!currentPhoto || voice.busy || voice.transcript !== null) return;
+    if (!voice.listening) voicePhoto.current = currentPhoto;
+    void voice.toggle();
   }
+
+  const voiceTarget = voicePhoto.current;
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.container}>
@@ -192,9 +178,9 @@ export function SwipeScreen() {
               <View style={styles.voiceAction}>
                 <VoiceButton
                   title="Gravar tag"
-                  isListening={isListening}
-                  disabled={processingVoice}
-                  onPress={handleToggleVoiceTag}
+                  isListening={voice.listening}
+                  busy={voice.busy}
+                  onPress={toggleVoice}
                 />
               </View>
             </View>
@@ -216,6 +202,18 @@ export function SwipeScreen() {
           }}
         />
       )}
+      {voice.transcript !== null && voiceTarget && (
+        <VoiceTagReviewModal
+          transcript={voice.transcript}
+          saving={voice.busy}
+          error={voice.error}
+          description={voiceTarget.title}
+          onCancel={voice.dismiss}
+          onConfirm={(name) => voice.confirm(name, async (tag) => {
+            refreshTags(await changePhotoTags([voiceTarget], [tag]));
+          })}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -223,7 +221,7 @@ export function SwipeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F2942',
+    backgroundColor: colors.blueDark,
   },
   topBar: {
     flexDirection: 'row',

@@ -11,16 +11,18 @@ export type RootStackParamList = {
   AssignTag: {
     tagName: string;
   };
+  UntaggedPhotos: undefined;
   Swipe: {
     folderName: string;
     initialPhotoId: string;
     folderId?: string;
     filterTags?: string[];
+    withoutTags?: boolean;
   };
 };
 
 export type TabParamList = {
-  Pastas: undefined;
+  Pastas: { simulateErrorId?: number } | undefined;
   Tags: undefined;
   Buscar: undefined;
   Sobre: undefined;

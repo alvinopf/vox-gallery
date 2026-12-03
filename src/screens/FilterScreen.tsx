@@ -1,17 +1,21 @@
 import { Ionicons } from '@react-native-vector-icons/ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { ActivityIndicator, View, Text, StyleSheet, Pressable } from 'react-native';
 import { PhotoGrid } from '../components/PhotoGrid';
 import { TagBadge } from '../components/TagBadge';
+import { matchTags, TagPager, TagSearch } from '../components/TagPager';
 import { filterPhotosByTags, getAllPhotos } from '../services/folderService';
 import type { Photo } from '../services/folderService';
 import type { RootStackNavigationProp } from '../types/navigation';
+import { colors } from '../theme';
 
 export function FilterScreen() {
   const navigation = useNavigation<RootStackNavigationProp>();
   const [allPhotos, setAllPhotos] = useState<Photo[] | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [withoutTags, setWithoutTags] = useState(false);
+  const [query, setQuery] = useState('');
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
 
@@ -32,31 +36,52 @@ export function FilterScreen() {
   }, [retry]));
 
   function toggleTag(tag: string) {
+    setWithoutTags(false);
     setSelectedTags((current) => current.includes(tag)
       ? current.filter((name) => name !== tag)
       : [...current, tag]);
   }
 
   const availableTags = [...new Set((allPhotos ?? []).flatMap((photo) => photo.tags))];
-  const filteredPhotos = filterPhotosByTags(allPhotos ?? [], selectedTags);
+  const visibleTags = matchTags(availableTags, query);
+  const filteredPhotos = filterPhotosByTags(allPhotos ?? [], selectedTags, withoutTags);
 
   return (
     <View style={styles.container}>
       <View style={styles.filterCard}>
         <View style={styles.filterHeader}>
           <Text style={styles.filterTitle}>Filtrar por tags</Text>
-          {selectedTags.length > 0 && (
-            <Pressable accessibilityRole="button" onPress={() => setSelectedTags([])} style={styles.button}>
+          {(selectedTags.length > 0 || withoutTags || !!query) && (
+            <Pressable accessibilityRole="button" onPress={() => {
+              setSelectedTags([]);
+              setWithoutTags(false);
+              setQuery('');
+            }} style={styles.button}>
               <Text style={styles.clearBtnText}>Limpar</Text>
             </Pressable>
           )}
         </View>
-        {availableTags.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tags}>
-            {availableTags.map((tag) => (
-              <TagBadge key={tag} name={tag} selected={selectedTags.includes(tag)} onPress={() => toggleTag(tag)} />
-            ))}
-          </ScrollView>
+        {!!allPhotos && !loadError && (
+          <>
+            <TagSearch value={query} onChange={setQuery} />
+            <TagPager
+              key={query}
+              tags={visibleTags}
+              emptyMessage={query.trim() ? 'Nenhuma tag encontrada.' : 'Nenhuma tag nas fotos.'}
+              renderTag={(tag) => <TagBadge compact name={tag} selected={selectedTags.includes(tag)} onPress={() => toggleTag(tag)} />}
+            />
+            <View style={styles.filterHeader}>
+              <TagBadge name="Sem tags" selected={withoutTags} onPress={() => {
+                setWithoutTags(!withoutTags);
+                setSelectedTags([]);
+              }} />
+              {withoutTags && filteredPhotos.length > 0 && (
+                <Pressable accessibilityRole="button" onPress={() => navigation.navigate('UntaggedPhotos')} style={styles.button}>
+                  <Text style={styles.clearBtnText}>Selecionar fotos</Text>
+                </Pressable>
+              )}
+            </View>
+          </>
         )}
         {allPhotos && !loadError && (
           <Text style={styles.resultCount}>{filteredPhotos.length === 1 ? '1 foto' : `${filteredPhotos.length} fotos`}</Text>
@@ -65,7 +90,7 @@ export function FilterScreen() {
 
       {loadError ? (
         <View style={styles.message}>
-          <Ionicons name="alert-circle-outline" size={25} color="#1E6091" />
+          <Ionicons name="alert-circle-outline" size={25} color={colors.blue} />
           <Text style={styles.resultCount}>Não foi possível carregar as fotos.</Text>
           <Pressable accessibilityRole="button" onPress={() => setRetry((value) => value + 1)} style={styles.button}>
             <Text style={styles.clearBtnText}>Tentar novamente</Text>
@@ -78,10 +103,11 @@ export function FilterScreen() {
             initialPhotoId: photo.id,
             folderName: 'Resultados',
             filterTags: selectedTags,
+            withoutTags,
           })}
-          emptyMessage="Nenhuma foto encontrada com as tags selecionadas."
+          emptyMessage={withoutTags ? 'Nenhuma foto sem tags.' : 'Nenhuma foto encontrada com as tags selecionadas.'}
         />
-      ) : <ActivityIndicator style={styles.message} size="large" color="#1E6091" />}
+      ) : <ActivityIndicator style={styles.message} size="large" color={colors.blue} />}
     </View>
   );
 }
@@ -89,7 +115,7 @@ export function FilterScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: colors.background,
   },
   filterCard: {
     backgroundColor: '#FFFFFF',
@@ -104,7 +130,7 @@ const styles = StyleSheet.create({
     minHeight: 38,
   },
   filterTitle: {
-    color: '#0F2942',
+    color: colors.blueDark,
     fontSize: 16,
     fontWeight: '700',
   },
@@ -114,13 +140,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   clearBtnText: {
-    color: '#1E6091',
+    color: colors.blue,
     fontWeight: '700',
     fontSize: 13,
-  },
-  tags: {
-    alignItems: 'center',
-    gap: 8,
   },
   resultCount: {
     color: '#475569',

@@ -8,28 +8,46 @@ import {
   Pressable,
   ScrollView,
   Modal,
-  Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { RootStackNavigationProp } from '../types/navigation';
-import { Folder, getFolders, addTagToFolder } from '../services/folderService';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
+import type { RootStackNavigationProp, TabParamList } from '../types/navigation';
+import { getFolderPhotos, getFolders, addTagToFolder } from '../services/folderService';
+import type { Folder, Photo } from '../services/folderService';
 import { CardFolder } from '../components/CardFolder';
 import { VoiceButton } from '../components/VoiceButton';
-import { startRecording, stopRecordingAndTranscribe } from '../services/voiceService';
+import { VoiceTagReview } from '../components/VoiceTagReview';
+import { useVoiceTag } from '../hooks/useVoiceTag';
+import { colors } from '../theme';
 
 export function FoldersScreen() {
   const navigation = useNavigation<RootStackNavigationProp>();
+  const { params } = useRoute<RouteProp<TabParamList, 'Pastas'>>();
+  const simulationId = params?.simulateErrorId;
   const [folders, setFolders] = useState<Folder[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isListening, setIsListening] = useState<boolean>(false);
-  const [processingVoice, setProcessingVoice] = useState(false);
   const [selectedFolderForVoice, setSelectedFolderForVoice] = useState<Folder | null>(null);
-  const [voiceModalVisible, setVoiceModalVisible] = useState<boolean>(false);
+  const [folderPhotos, setFolderPhotos] = useState<Photo[] | null>(null);
+  const [folderLoadError, setFolderLoadError] = useState(false);
+  const voice = useVoiceTag();
 
   useEffect(() => {
-    loadFolders();
-  }, []);
+    loadFolders(simulationId !== undefined);
+  }, [simulationId]);
+
+  useEffect(() => {
+    if (!selectedFolderForVoice) return;
+    let active = true;
+    getFolderPhotos(selectedFolderForVoice.id, selectedFolderForVoice.name).then((photos) => {
+      if (active) setFolderPhotos(photos);
+    }).catch(() => {
+      if (active) setFolderLoadError(true);
+    });
+    return () => { active = false; };
+  }, [selectedFolderForVoice]);
 
   async function loadFolders(simulateError = false) {
     try {
@@ -51,43 +69,20 @@ export function FoldersScreen() {
     });
   }
 
-  async function handleToggleBatchVoiceTag() {
-    if (!selectedFolderForVoice || processingVoice) return;
-    setProcessingVoice(true);
-    try {
-      if (!isListening) {
-        await startRecording();
-        setIsListening(true);
-      } else {
-        setIsListening(false);
-        const recognizedTag = await stopRecordingAndTranscribe();
-        const count = await addTagToFolder(selectedFolderForVoice, recognizedTag);
-        if (!count) {
-          Alert.alert('Nenhuma foto encontrada', 'A pasta precisa ter fotos para aplicar a tag.');
-          return;
-        }
-        setVoiceModalVisible(false);
-        Alert.alert(
-          'Tag de voz salva',
-          `Etiqueta "${recognizedTag}" aplicada a ${count === 1 ? '1 foto' : `${count} fotos`} de "${selectedFolderForVoice.name}".`
-        );
-        await loadFolders(false);
-      }
-    } catch (error) {
-      setIsListening(false);
-      Alert.alert(
-        isListening ? 'Reconhecimento de voz' : 'Microfone',
-        error instanceof Error ? error.message : 'Não foi possível processar a gravação.',
-      );
-    } finally {
-      setProcessingVoice(false);
-    }
+  function openVoiceModalForFolder(folder: Folder) {
+    setFolderPhotos(null);
+    setFolderLoadError(false);
+    setSelectedFolderForVoice(folder);
   }
 
-  function openVoiceModalForFolder(folder: Folder) {
-    setSelectedFolderForVoice(folder);
-    setVoiceModalVisible(true);
+  function closeVoiceModal() {
+    if (voice.busy || voice.listening) return;
+    voice.dismiss();
+    setSelectedFolderForVoice(null);
   }
+
+  const targetCount = folderPhotos?.length ?? 0;
+  const targetLabel = targetCount === 1 ? '1 foto' : `${targetCount} fotos`;
 
   return (
     <View style={styles.container}>
@@ -96,12 +91,6 @@ export function FoldersScreen() {
           <Text style={styles.mainTitle}>Vox Gallery</Text>
           <Text style={styles.subTitle}>Álbuns e Pastas Inteligentes</Text>
         </View>
-        <Pressable
-          style={({ pressed }) => [styles.simErrorBtn, pressed && styles.simErrorBtnPressed]}
-          onPress={() => loadFolders(true)}
-        >
-          <Text style={styles.simErrorBtnText}>Simular Erro</Text>
-        </Pressable>
       </View>
 
       {loading && (
@@ -142,7 +131,7 @@ export function FoldersScreen() {
                   accessibilityLabel={`Gravar tag para ${folder.name}`}
                   onPress={() => openVoiceModalForFolder(folder)}
                 >
-                  <Ionicons name="mic-outline" size={18} color="#1E6091" />
+                  <Ionicons name="mic-outline" size={18} color={colors.blue} />
                 </Pressable>
               </View>
             ))}
@@ -150,45 +139,56 @@ export function FoldersScreen() {
         </ScrollView>
       )}
 
-      <Modal
-        visible={voiceModalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => {
-          if (!isListening && !processingVoice) setVoiceModalVisible(false);
-        }}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+      {selectedFolderForVoice && (
+        <Modal visible transparent animationType="fade" onRequestClose={closeVoiceModal}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalOverlay}>
+            {voice.transcript !== null && folderPhotos ? (
+              <VoiceTagReview
+                transcript={voice.transcript}
+                error={voice.error}
+                saving={voice.busy}
+                description={`Aplicar a ${targetLabel} do álbum ${selectedFolderForVoice.name}.`}
+                onCancel={closeVoiceModal}
+                onConfirm={(name) => voice.confirm(name, async (tag) => {
+                  const count = await addTagToFolder(selectedFolderForVoice, tag, folderPhotos);
+                  if (!count) throw new Error('Nenhuma foto encontrada.');
+                  setSelectedFolderForVoice(null);
+                })}
+              />
+            ) : <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Taguear Pasta em Lote</Text>
             <Text style={styles.modalDesc}>
               Pasta selecionada: <Text style={styles.boldText}>{selectedFolderForVoice?.name}</Text>
             </Text>
             <Text style={styles.modalInstruction}>
-              {isListening
-                ? 'Gravando... Fale o nome da tag e toque no botão para parar e transcrever.'
-                : 'Toque abaixo para iniciar a gravação por voz com a Wit.ai.'}
+              {folderLoadError ? 'Não foi possível carregar as fotos do álbum.'
+                : folderPhotos === null ? 'Contando as fotos…'
+                : !targetCount ? 'Nenhuma foto encontrada neste álbum.'
+                : voice.listening ? 'Fale o nome da tag e toque no botão para parar.'
+                : `A tag será aplicada a ${targetLabel} após a revisão.`}
             </Text>
 
             <View style={styles.voiceBtnContainer}>
               <VoiceButton
                 title="Gravar Tag p/ a Pasta"
-                isListening={isListening}
-                disabled={processingVoice}
-                onPress={handleToggleBatchVoiceTag}
+                isListening={voice.listening}
+                disabled={!targetCount}
+                busy={voice.busy}
+                onPress={voice.toggle}
               />
             </View>
 
             <Pressable
               style={styles.modalCloseBtn}
-              onPress={() => setVoiceModalVisible(false)}
-              disabled={isListening || processingVoice}
+              onPress={closeVoiceModal}
+              disabled={voice.listening || voice.busy}
             >
               <Text style={styles.modalCloseText}>Fechar</Text>
             </Pressable>
-          </View>
-        </View>
-      </Modal>
+            </View>}
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -196,7 +196,7 @@ export function FoldersScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: colors.background,
   },
   topControlBar: {
     flexDirection: 'row',
@@ -218,22 +218,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#718096',
     marginTop: 2,
-  },
-  simErrorBtn: {
-    backgroundColor: '#FED7D7',
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FEB2B2',
-  },
-  simErrorBtnPressed: {
-    backgroundColor: '#FEB2B2',
-  },
-  simErrorBtnText: {
-    color: '#C53030',
-    fontSize: 11,
-    fontWeight: '600',
   },
   centerContainer: {
     flex: 1,
@@ -322,7 +306,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#0F2942',
+    color: colors.blueDark,
     marginBottom: 8,
   },
   modalDesc: {

@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, View, Text, StyleSheet, Pressable, ScrollView, TextInput, Modal } from 'react-native';
 import { createCatalogTag, deleteCatalogTag, getCatalogTags, renameCatalogTag } from '../services/folderService';
 import type { RootStackNavigationProp } from '../types/navigation';
+import { colors } from '../theme';
 
 export function TagsScreen() {
   const navigation = useNavigation<RootStackNavigationProp>();
@@ -91,7 +92,7 @@ export function TagsScreen() {
               style={styles.tagInfo}
               onPress={() => navigation.navigate('AssignTag', { tagName: tag })}
             >
-              <Ionicons name="pricetag-outline" size={19} color="#1E6091" />
+              <Ionicons name="pricetag-outline" size={19} color={colors.blue} />
               <Text numberOfLines={1} style={styles.tagName}>{tag}</Text>
             </Pressable>
             <Pressable
@@ -100,7 +101,7 @@ export function TagsScreen() {
               style={styles.iconButton}
               onPress={() => openTagEditor(tag)}
             >
-              <Ionicons name="create-outline" size={20} color="#1E6091" />
+              <Ionicons name="create-outline" size={20} color={colors.blue} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -108,7 +109,7 @@ export function TagsScreen() {
               style={styles.iconButton}
               onPress={() => confirmDeleteTag(tag)}
             >
-              <Ionicons name="trash-outline" size={20} color="#1E6091" />
+              <Ionicons name="trash-outline" size={20} color={colors.blue} />
             </Pressable>
           </View>
         ))}
@@ -160,7 +161,7 @@ export function TagsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F4F6F9',
+    backgroundColor: colors.background,
     padding: 16,
   },
   header: {
@@ -173,7 +174,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: '#0F2942',
+    color: colors.blueDark,
   },
   subtitle: {
     fontSize: 12,
@@ -181,7 +182,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   addButton: {
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -274,7 +275,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF2F7',
   },
   confirmBtn: {
-    backgroundColor: '#1E6091',
+    backgroundColor: colors.blue,
   },
   cancelText: {
     color: '#4A5568',
