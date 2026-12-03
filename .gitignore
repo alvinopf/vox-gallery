@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+/prototipos/
+/ACOMPANHAMENTO_*.md
+/RESUMO_PROJETO_VOX_GALLERY.md
